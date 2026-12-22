@@ -15,12 +15,15 @@ import {
 } from "../api/hooks";
 import { isDisputeWindowOpen } from "../lib/serverDispute";
 import { isFreeCancelOpen } from "../lib/serverCancel";
-import { LOCAL_CURRENCY_UNAVAILABLE_NOTE } from "../lib/money";
 import { assertMoneyAction, getSession, signXdr, type Session } from "../wallet";
 import { signingAddressMismatch } from "../lib/walletConfirmation";
 import { WalletAddressConfirm } from "./WalletAddressConfirm";
 import { ReceivingAddress } from "./ReceivingAddress";
 import { useFormatTry } from "./TryAmount";
+import { describeApiError } from "../i18n/apiErrors";
+import { type MessageKey } from "../i18n/catalogue";
+import { useI18n } from "../i18n/I18nProvider";
+import { useAnnouncer } from "./Announcer";
 import type {
   ActionResponse,
   BalanceState,
@@ -93,16 +96,16 @@ export interface BookingActionsProps {
  * cancelling, that the provider did not show up, or a plain disagreement; a
  * provider's own three mirror that (the backend refuses any other
  * combination, `400 INVALID_REASON`). */
-const DISPUTE_REASON_OPTIONS: Record<"client" | "provider", Array<{ value: DisputeReason; label: string }>> = {
+const DISPUTE_REASON_OPTIONS: Record<"client" | "provider", Array<{ value: DisputeReason; labelKey: MessageKey }>> = {
   client: [
-    { value: "client-cancel", label: "I'm cancelling" },
-    { value: "provider-no-show", label: "The provider didn't show up" },
-    { value: "disagreement", label: "We disagree about what happened" },
+    { value: "client-cancel", labelKey: "actions.reasonClientCancel" },
+    { value: "provider-no-show", labelKey: "actions.reasonProviderNoShow" },
+    { value: "disagreement", labelKey: "actions.reasonDisagreement" },
   ],
   provider: [
-    { value: "provider-cancel", label: "I'm cancelling" },
-    { value: "client-no-show", label: "The client didn't show up" },
-    { value: "disagreement", label: "We disagree about what happened" },
+    { value: "provider-cancel", labelKey: "actions.reasonClientCancel" },
+    { value: "client-no-show", labelKey: "actions.reasonClientNoShow" },
+    { value: "disagreement", labelKey: "actions.reasonDisagreement" },
   ],
 };
 
@@ -114,16 +117,19 @@ const DISPUTE_REASON_OPTIONS: Record<"client" | "provider", Array<{ value: Dispu
  * phrased from *this* viewer's own side ("to you" rather than "to the
  * client" when the viewer is the client, and symmetrically for the
  * provider). */
-function policyStatement(suggestedOutcome: "refund-client" | "pay-provider" | undefined, depositLabel: string, viewer: "client" | "provider"): string {
+function policyStatement(
+  suggestedOutcome: "refund-client" | "pay-provider" | undefined,
+  depositLabel: string,
+  viewer: "client" | "provider",
+  t: (key: MessageKey, params?: Record<string, string | number>) => string,
+): string {
   if (suggestedOutcome === "refund-client") {
-    const recipient = viewer === "client" ? "you" : "the client";
-    return `Your booking policy says this returns all ${depositLabel} to ${recipient}.`;
+    return t(viewer === "client" ? "actions.policyRefundYou" : "actions.policyRefundClient", { deposit: depositLabel });
   }
   if (suggestedOutcome === "pay-provider") {
-    const recipient = viewer === "provider" ? "you" : "the provider";
-    return `Your booking policy says the full ${depositLabel} deposit goes to ${recipient}.`;
+    return t(viewer === "provider" ? "actions.policyPayProviderYou" : "actions.policyPayProvider", { deposit: depositLabel });
   }
-  return "Your booking policy has no automatic outcome for a plain disagreement.";
+  return t("actions.policyNoOutcome");
 }
 
 type ActionKind = "complete" | "approve" | "release" | "withdraw-dispute";
@@ -186,6 +192,8 @@ export function BookingActions({
   onActionSubmitted,
   onUnauthorized,
 }: BookingActionsProps) {
+  const { t } = useI18n();
+  const { announce } = useAnnouncer();
   const [busyAction, setBusyAction] = useState<ActionKind | "dispute" | BalanceActionKind | undefined>(undefined);
   const [notice, setNotice] = useState<{ text: string; alert?: boolean } | undefined>(undefined);
   const [disputeStep, setDisputeStep] = useState<DisputeStep>({ kind: "idle" });
@@ -194,12 +202,38 @@ export function BookingActions({
   const [syncedAtMs, setSyncedAtMs] = useState(() => Date.now());
   const [, setTick] = useState(0);
   const errorNoticeRef = useRef<HTMLParagraphElement | null>(null);
+  const actionsRef = useRef<HTMLDivElement | null>(null);
+  const stepHeadingRef = useRef<HTMLHeadingElement | null>(null);
+  const previousStepKind = useRef(disputeStep.kind);
+  const disputeStepKindRef = useRef(disputeStep.kind);
+  disputeStepKindRef.current = disputeStep.kind;
+  const previousBusy = useRef(busyAction);
 
   useEffect(() => {
-    if (notice?.alert) {
+    if (!notice?.text) return;
+    announce(notice.text, notice.alert ? "assertive" : "polite");
+    if (notice.alert) {
       errorNoticeRef.current?.focus();
     }
-  }, [notice]);
+  }, [notice, announce]);
+
+  useEffect(() => {
+    if (disputeStep.kind === previousStepKind.current) return;
+    previousStepKind.current = disputeStep.kind;
+    if (disputeStep.kind === "picking-reason" || disputeStep.kind === "confirming") {
+      stepHeadingRef.current?.focus();
+    } else if (disputeStep.kind === "idle") {
+      actionsRef.current?.focus();
+    }
+  }, [disputeStep.kind]);
+
+  useEffect(() => {
+    const wasBusy = previousBusy.current !== undefined;
+    previousBusy.current = busyAction;
+    if (wasBusy && busyAction === undefined && disputeStepKindRef.current === "idle") {
+      actionsRef.current?.focus();
+    }
+  }, [busyAction]);
 
   useEffect(() => {
     setSyncedAtMs(Date.now());
@@ -224,31 +258,7 @@ export function BookingActions({
   const formatTryAmount = useFormatTry();
 
   function describeFailure(error: unknown): string {
-    if (error instanceof ApiError) {
-      if (error.code === "DEPOSIT_RELEASED") {
-        return "The deposit was already released, so a dispute cannot be opened.";
-      }
-      if (error.code === "BOOKING_STATE" || error.code === "ACTION_PENDING") {
-        return "This booking has already moved on -- refresh to see its current state.";
-      }
-      if (error.code === "INVALID_REASON") {
-        return "That reason isn't available for you to claim on this booking.";
-      }
-      if (error.code === "NOTHING_TO_PAY") {
-        return "There's nothing to pay -- the balance is already zero.";
-      }
-      if (error.code === "PAYMENT_FAILED") {
-        return "The payment could not be completed. The balance is still unpaid.";
-      }
-      if (error.code === "PAYMENT_UNAVAILABLE") {
-        return "The payment network is unavailable right now. The balance is still unpaid -- try again shortly.";
-      }
-      if (error.code === "XDR_MISMATCH") {
-        return "That transaction no longer matches -- refresh and try again.";
-      }
-      return error.message;
-    }
-    return "Connection dropped. Nothing changed.";
+    return describeApiError(error, t);
   }
 
   function walletAddressIsCurrent(shownAddress: string): boolean {
@@ -259,22 +269,22 @@ export function BookingActions({
   async function confirmWalletAction(): Promise<void> {
     if (!walletConfirm || !session) return;
     if (!walletAddressIsCurrent(walletConfirm.address)) {
-      setNotice({ text: "The signing wallet changed. Refresh and try again.", alert: true });
+      setNotice({ text: t("actions.signingWalletChanged"), alert: true });
       setWalletConfirm(undefined);
       return;
     }
     switch (walletConfirm.kind) {
       case "complete":
-        await runAction("complete", () => completeAppointment(id, session), "Marked complete. Waiting for it to confirm.");
+        await runAction("complete", () => completeAppointment(id, session), t("actions.markedComplete"));
         break;
       case "approve":
-        await runAction("approve", () => approveAppointment(id, session), "Approved. Waiting for it to confirm.");
+        await runAction("approve", () => approveAppointment(id, session), t("actions.approved"));
         break;
       case "release":
         await runAction(
           "release",
           (assertionToken) => releaseDeposit(id, session, assertionToken!),
-          "Released. Waiting for it to confirm.",
+          t("actions.released"),
           true,
         );
         break;
@@ -303,7 +313,7 @@ export function BookingActions({
         try {
           assertionToken = await assertMoneyAction(session);
         } catch {
-          setNotice({ text: "You didn't sign. Nothing changed -- try again whenever you're ready." });
+          setNotice({ text: t("actions.notSigned") });
           return;
         }
       }
@@ -312,7 +322,7 @@ export function BookingActions({
       try {
         signedXdr = await signXdr(built.unsignedXdr, session.walletAddress);
       } catch {
-        setNotice({ text: "You didn't sign. Nothing changed -- try again whenever you're ready." });
+        setNotice({ text: t("actions.notSigned") });
         return;
       }
       await submitSignedTransaction(id, signedXdr, session);
@@ -332,7 +342,7 @@ export function BookingActions({
   async function confirmDispute(): Promise<void> {
     if (disputeStep.kind !== "confirming" || !session) return;
     if (signingAddressMismatch(session.walletAddress, getSession()?.walletAddress)) {
-      setNotice({ text: "The signing wallet changed. Refresh and try again.", alert: true });
+      setNotice({ text: t("actions.signingWalletChanged"), alert: true });
       setDisputeStep({ kind: "idle" });
       return;
     }
@@ -343,12 +353,12 @@ export function BookingActions({
       try {
         signedXdr = await signXdr(disputeStep.unsignedXdr, session.walletAddress);
       } catch {
-        setNotice({ text: "You didn't sign. Nothing changed -- try again whenever you're ready." });
+        setNotice({ text: t("actions.notSigned") });
         return;
       }
       await submitSignedTransaction(id, signedXdr, session);
       setDisputeStep({ kind: "idle" });
-      setNotice({ text: 'This needs resolution now. It reads "In resolution" until Pactly resolves it.' });
+      setNotice({ text: t("actions.disputeOpened") });
       onActionSubmitted?.();
     } catch (error) {
       if (error instanceof ApiError && error.status === 401) {
@@ -370,10 +380,11 @@ export function BookingActions({
       try {
         assertionToken = await assertMoneyAction(session);
       } catch {
-        setNotice({ text: "You didn't sign. Nothing changed -- try again whenever you're ready." });
+        setNotice({ text: t("actions.notSigned") });
         return;
       }
       const result = await openDispute(id, reason, session, assertionToken);
+      setWalletConfirm(undefined);
       setDisputeStep({ kind: "confirming", reason, suggestedOutcome: result.suggestedOutcome, unsignedXdr: result.unsignedXdr });
     } catch (error) {
       if (error instanceof ApiError && error.status === 401) {
@@ -431,7 +442,7 @@ export function BookingActions({
     setBusyAction("confirming-balance");
     try {
       await submitBalancePayment(id, signedXdr, session);
-      setNotice({ text: "Paid through Pactly." });
+      setNotice({ text: t("actions.paidThroughPactly") });
       onActionSubmitted?.();
     } catch (error) {
       if (error instanceof ApiError && error.status === 401) {
@@ -443,7 +454,7 @@ export function BookingActions({
         // whether this landed -- never claim it failed (it might still
         // land) and never silently let the client try again on stale data.
         setNotice({
-          text: "We couldn't confirm whether this payment went through. Checking your balance before you can try again…",
+          text: t("actions.paymentUnknown"),
           alert: true,
         });
         setVerifyingBalance(true);
@@ -470,7 +481,7 @@ export function BookingActions({
     try {
       await markBalancePaidCash(id, session);
       setConfirmingCash(false);
-      setNotice({ text: "Marked paid in person." });
+      setNotice({ text: t("actions.markedPaidInPerson") });
       onActionSubmitted?.();
     } catch (error) {
       if (error instanceof ApiError && error.status === 401) {
@@ -491,7 +502,7 @@ export function BookingActions({
     setNotice(undefined);
     try {
       await markBookingArrived(id, session);
-      setNotice({ text: "Marked arrived." });
+      setNotice({ text: t("actions.markedArrived") });
       onActionSubmitted?.();
     } catch (error) {
       if (error instanceof ApiError && error.status === 401) {
@@ -512,9 +523,9 @@ export function BookingActions({
     try {
       const result = await withdrawDispute(id, session);
       if (result.escrowState === "locked") {
-        setNotice({ text: "Dispute withdrawn. The booking is back to locked." });
+        setNotice({ text: t("actions.disputeWithdrawn") });
       } else {
-        setNotice({ text: "Dispute could not be withdrawn -- it may have already been resolved." });
+        setNotice({ text: t("actions.disputeWithdrawFailed") });
       }
       onActionSubmitted?.();
     } catch (error) {
@@ -570,17 +581,15 @@ export function BookingActions({
         {walletConfirm && (
           <WalletAddressConfirm
             address={walletConfirm.address}
-            confirmLabel="Confirm and release"
+            confirmLabel={t("wallet.confirmAndRelease")}
             busy={isBusy}
             onConfirm={() => void confirmWalletAction()}
             onCancel={() => setWalletConfirm(undefined)}
           />
         )}
         {!notice && (
-          <p className="booking-card__notice" aria-live="polite">
-            {canRetryRelease
-              ? "Your release signature was sent but hasn't been confirmed yet."
-              : "Waiting for the network to confirm."}
+          <p className="booking-card__notice">
+            {canRetryRelease ? t("actions.releaseNotConfirmed") : t("actions.waitingNetwork")}
           </p>
         )}
         {canRetryRelease && (
@@ -591,7 +600,7 @@ export function BookingActions({
               disabled={isBusy}
               onClick={() => setWalletConfirm({ kind: "release", address: session!.walletAddress })}
             >
-              {busyAction === "release" ? "Confirm with your passkey…" : "Retry release"}
+              {busyAction === "release" ? t("actions.confirmWithPasskey") : t("actions.retryRelease")}
             </button>
           </div>
         )}
@@ -599,8 +608,7 @@ export function BookingActions({
           <p
             ref={notice.alert ? errorNoticeRef : undefined}
             className={`booking-card__notice${notice.alert ? " booking-card__notice--alert" : ""}`}
-            role={notice.alert ? "alert" : undefined}
-            aria-live={notice.alert ? "assertive" : "polite"}
+            data-notice={notice.alert ? "alert" : "status"}
             tabIndex={notice.alert ? -1 : undefined}
           >
             {notice.text}
@@ -620,6 +628,8 @@ export function BookingActions({
     !canMarkCash &&
     !canMarkArrived &&
     !confirmingCash &&
+    !canWithdrawDispute &&
+    !withdrawConfirm &&
     disputeStep.kind === "idle" &&
     !notice &&
     !arrivedAt &&
@@ -629,19 +639,19 @@ export function BookingActions({
   }
 
   return (
-    <div className="booking-actions">
+    <div ref={actionsRef} className="booking-actions" tabIndex={-1}>
       <ReceivingAddress address={receivingAddress} />
       {walletConfirm && (
         <WalletAddressConfirm
           address={walletConfirm.address}
           confirmLabel={
             walletConfirm.kind === "dispute"
-              ? "Confirm and open dispute"
+              ? t("wallet.confirmAndOpenDispute")
               : walletConfirm.kind === "pay-balance"
-                ? "Confirm and pay"
+                ? t("wallet.confirmAndPay")
                 : walletConfirm.kind === "release"
-                  ? "Confirm and release"
-                  : "Confirm and continue"
+                  ? t("wallet.confirmAndRelease")
+                  : t("wallet.confirmAndContinue")
           }
           busy={isBusy}
           onConfirm={() => void confirmWalletAction()}
@@ -649,8 +659,8 @@ export function BookingActions({
         />
       )}
       {freeWindowEnded && canOpenAction && disputeStep.kind === "idle" && (
-        <p className="booking-card__notice" aria-live="polite">
-          The free-cancellation window has ended.
+        <p className="booking-card__notice">
+          {t("actions.freeWindowEnded")}
         </p>
       )}
       {disputeStep.kind === "idle" && (canComplete || canApprove || canRelease || canDispute || canFreeCancel) && (
@@ -662,7 +672,7 @@ export function BookingActions({
               disabled={isBusy}
               onClick={() => setWalletConfirm({ kind: "complete", address: session!.walletAddress })}
             >
-              {busyAction === "complete" ? "Confirm with your passkey…" : "Mark appointment complete"}
+              {busyAction === "complete" ? t("actions.confirmWithPasskey") : t("actions.markComplete")}
             </button>
           )}
           {canApprove && (
@@ -672,7 +682,7 @@ export function BookingActions({
               disabled={isBusy}
               onClick={() => setWalletConfirm({ kind: "approve", address: session!.walletAddress })}
             >
-              {busyAction === "approve" ? "Confirm with your passkey…" : "Approve"}
+              {busyAction === "approve" ? t("actions.confirmWithPasskey") : t("actions.approve")}
             </button>
           )}
           {canRelease && (
@@ -682,7 +692,7 @@ export function BookingActions({
               disabled={isBusy}
               onClick={() => setWalletConfirm({ kind: "release", address: session!.walletAddress })}
             >
-              {busyAction === "release" ? "Confirm with your passkey…" : "Release deposit"}
+              {busyAction === "release" ? t("actions.confirmWithPasskey") : t("actions.releaseDeposit")}
             </button>
           )}
           {(canDispute || canFreeCancel) && (
@@ -698,12 +708,12 @@ export function BookingActions({
                     reason: viewer === "client" ? "client-cancel" : "provider-cancel",
                   })}
                 >
-                  {busyAction === "dispute" ? "Opening…" : "Cancel booking"}
+                  {busyAction === "dispute" ? t("actions.opening") : t("actions.cancelBooking")}
                 </button>
               )}
               {canDispute && (
-                <button type="button" className="button-ghost" disabled={isBusy} aria-label="Open a dispute" onClick={() => setDisputeStep({ kind: "picking-reason" })}>
-                  Open a dispute
+                <button type="button" className="button-ghost" disabled={isBusy} aria-label={t("actions.openDispute")} onClick={() => setDisputeStep({ kind: "picking-reason" })}>
+                  {t("actions.openDispute")}
                 </button>
               )}
             </>
@@ -713,14 +723,14 @@ export function BookingActions({
 
       {canPayBalance && !confirmingCash && disputeStep.kind === "idle" && (
         <div className="booking-card__balance-actions">
-          <p className="booking-card__balance-note">{LOCAL_CURRENCY_UNAVAILABLE_NOTE}</p>
+          <p className="booking-card__balance-note">{t("actions.localCurrencyNote")}</p>
           <div className="booking-card__actions">
             <button type="button" className="button-primary" disabled={isBusy} onClick={() => setWalletConfirm({ kind: "pay-balance", address: session!.walletAddress })}>
               {busyAction === "pay-balance"
-                ? "Confirm with your passkey…"
+                ? t("actions.confirmWithPasskey")
                 : busyAction === "confirming-balance"
-                  ? "Confirming…"
-                  : `Pay balance (${formatTryAmount(balance.amount)})`}
+                  ? t("actions.confirming")
+                  : t("actions.payBalance", { amount: formatTryAmount(balance.amount) })}
             </button>
           </div>
         </div>
@@ -728,8 +738,8 @@ export function BookingActions({
 
       {canMarkCash && !confirmingCash && disputeStep.kind === "idle" && (
         <div className="booking-card__actions">
-          <button type="button" className="button-ghost" disabled={isBusy} aria-label="Mark paid in person" onClick={() => setConfirmingCash(true)}>
-            Mark paid in person
+          <button type="button" className="button-ghost" disabled={isBusy} aria-label={t("actions.markPaidInPerson")} onClick={() => setConfirmingCash(true)}>
+            {t("actions.markPaidInPerson")}
           </button>
         </div>
       )}
@@ -737,26 +747,26 @@ export function BookingActions({
       {canMarkArrived && !confirmingCash && disputeStep.kind === "idle" && (
         <div className="booking-card__actions">
           <button type="button" className="button-primary" disabled={isBusy} onClick={() => void handleMarkArrived()}>
-            {busyAction === "mark-arrived" ? "Marking…" : "Mark client arrived"}
+            {busyAction === "mark-arrived" ? t("actions.marking") : t("actions.markClientArrived")}
           </button>
         </div>
       )}
 
       {arrivedAt && viewer === "client" && (
-        <p className="booking-card__notice" aria-live="polite">
-          Marked arrived
+        <p className="booking-card__notice">
+          {t("actions.markedArrivedNotice")}
         </p>
       )}
 
       {confirmingCash && (
         <div className="booking-card__dispute-panel">
-          <p>Confirm this client already paid the {formatTryAmount(balance.amount)} balance in person.</p>
+          <p>{t("actions.cashConfirmTitle", { amount: formatTryAmount(balance.amount) })}</p>
           <div className="booking-card__actions">
-            <button type="button" className="button-primary" disabled={isBusy} aria-label="Confirm paid in person" onClick={() => void handleMarkCash()}>
-              {busyAction === "mark-cash" ? "Saving…" : "Confirm, paid in person"}
+            <button type="button" className="button-primary" disabled={isBusy} aria-label={t("actions.confirmPaidInPerson")} onClick={() => void handleMarkCash()}>
+              {busyAction === "mark-cash" ? t("actions.saving") : t("actions.confirmPaidInPerson")}
             </button>
-            <button type="button" className="button-ghost" disabled={isBusy} aria-label="Cancel" onClick={() => setConfirmingCash(false)}>
-              Never mind
+            <button type="button" className="button-ghost" disabled={isBusy} aria-label={t("common.cancel")} onClick={() => setConfirmingCash(false)}>
+              {t("common.neverMind")}
             </button>
           </div>
         </div>
@@ -764,24 +774,24 @@ export function BookingActions({
 
       {disputeStep.kind === "picking-reason" && (
         <div className="booking-card__dispute-panel">
-          <p>What's this about?</p>
+          <h3 ref={stepHeadingRef} tabIndex={-1} className="booking-card__panel-heading">{t("actions.whatThisAbout")}</h3>
           <div className="booking-card__actions">
             <label>
-              Note (optional)
+              {t("actions.noteOptional")}
               <input
                 className="input"
                 value={disputeNote}
                 onChange={(e) => setDisputeNote(e.target.value)}
-                placeholder="Add a note about this dispute"
+                placeholder={t("actions.notePlaceholder")}
               />
             </label>
             <label>
-              Evidence hash (optional)
+              {t("actions.evidenceOptional")}
               <input
                 className="input"
                 value={disputeEvidenceHash}
                 onChange={(e) => setDisputeEvidenceHash(e.target.value)}
-                placeholder="SHA-256 hash of a document (64 hex chars)"
+                placeholder={t("actions.evidencePlaceholder")}
               />
             </label>
             {DISPUTE_REASON_OPTIONS[viewer].map((option) => (
@@ -792,11 +802,11 @@ export function BookingActions({
                 disabled={isBusy}
                 onClick={() => setWalletConfirm({ kind: "dispute", address: session!.walletAddress, reason: option.value })}
               >
-                {option.label}
+                {t(option.labelKey)}
               </button>
             ))}
-            <button type="button" className="button-ghost" disabled={isBusy} aria-label="Cancel" onClick={() => setDisputeStep({ kind: "idle" })}>
-              Never mind
+            <button type="button" className="button-ghost" disabled={isBusy} aria-label={t("common.cancel")} onClick={() => setDisputeStep({ kind: "idle" })}>
+              {t("common.neverMind")}
             </button>
           </div>
         </div>
@@ -804,12 +814,13 @@ export function BookingActions({
 
       {disputeStep.kind === "confirming" && (
         <div className="booking-card__dispute-panel">
-          <p>{policyStatement(disputeStep.suggestedOutcome, formatTryAmount(deposit.amount), viewer)}</p>
-          <p>This needs resolution. Pactly will resolve it as the named dispute resolver -- nothing moves until then.</p>
+          <h3 ref={stepHeadingRef} tabIndex={-1} className="booking-card__panel-heading">{t("actions.openDisputeHeading")}</h3>
+          <p>{policyStatement(disputeStep.suggestedOutcome, formatTryAmount(deposit.amount), viewer, t)}</p>
+          <p>{t("actions.confirmNotice")}</p>
           <WalletAddressConfirm
             address={session!.walletAddress}
-            confirmLabel={busyAction === "dispute" ? "Confirm with your passkey…" : "Confirm and open dispute"}
-            cancelLabel="Never mind"
+            confirmLabel={busyAction === "dispute" ? t("actions.confirmWithPasskey") : t("wallet.confirmAndOpenDispute")}
+            cancelLabel={t("common.neverMind")}
             busy={isBusy}
             onConfirm={() => void confirmDispute()}
             onCancel={() => setDisputeStep({ kind: "idle" })}
@@ -821,8 +832,7 @@ export function BookingActions({
         <p
           ref={notice.alert ? errorNoticeRef : undefined}
           className={`booking-card__notice${notice.alert ? " booking-card__notice--alert" : ""}`}
-          role={notice.alert ? "alert" : undefined}
-          aria-live={notice.alert ? "assertive" : "polite"}
+          data-notice={notice.alert ? "alert" : "status"}
           tabIndex={notice.alert ? -1 : undefined}
         >
           {notice.text}
@@ -831,19 +841,20 @@ export function BookingActions({
 
       {canWithdrawDispute && disputeStep.kind === "idle" && (
         <div className="booking-card__dispute-panel">
-          <p>You opened this dispute. You can withdraw it to restore the booking to locked -- the deposit stays where it was, and the dispute note remains on record.</p>
+          <h3 className="booking-card__panel-heading">{t("actions.disputeStatusHeading")}</h3>
+          <p>{t("actions.withdrawDescription")}</p>
           {withdrawConfirm ? (
             <div className="booking-card__actions">
               <button type="button" className="button-primary" disabled={isBusy} onClick={() => void handleWithdrawDispute()}>
-                {busyAction === "withdraw-dispute" ? "Withdrawing…" : "Confirm withdrawal"}
+                {busyAction === "withdraw-dispute" ? t("actions.withdrawing") : t("actions.confirmWithdrawal")}
               </button>
               <button type="button" className="button-ghost" disabled={isBusy} onClick={() => setWithdrawConfirm(false)}>
-                Never mind
+                {t("common.neverMind")}
               </button>
             </div>
           ) : (
             <button type="button" className="button-ghost" disabled={isBusy} onClick={() => setWithdrawConfirm(true)}>
-              Withdraw dispute
+              {t("actions.withdrawDispute")}
             </button>
           )}
         </div>

@@ -303,6 +303,32 @@ SEP-6 is the local-currency rail. SEP-10/12/38 exist to open that deposit honest
 
 The long-form AD log is [`ARCHITECTURE-SPINE.md`](_bmad-output/planning-artifacts/architecture/architecture-Pactly-2026-09-16/ARCHITECTURE-SPINE.md). Escrow-runtime pages there predate the Trustless Work pivot; the diagram and tables above are the runtime.
 
+### Frontend tests: components, flows and the DOM harness
+
+`npm run -w frontend test` runs the unit tests, the i18n catalogue tests and the DOM component/flow tests. The DOM tests run with Node's test runner plus `jsdom` and React Testing Library; no browser is required. `npm test` at the repo root calls the same frontend tests after the contract tests.
+
+- `frontend/test/harness/register-dom.ts` installs `window`, `document`, `sessionStorage`, `navigator` and the other browser globals. It is preloaded by the test script (`--import ./test/harness/register-dom.ts`).
+- `frontend/test/harness/fakeApi.ts` replaces `fetch` at the network boundary. Register a route with `api.on("GET", "/bookings/:id", () => ({ body: fixture }))`; it records every request for assertions. Routes can return a status, headers (including `Retry-After`), a delay or a network error.
+- `frontend/test/harness/fixtures.ts` builds typed fixtures from `src/api/types.ts` (`makeProviderProfile`, `makeBookingView`, `makeAdminDispute`, ...).
+- `frontend/test/harness/fakeWallet.ts` swaps the passkey kit for a fake that can succeed, be cancelled or fail on each call (`createFakeWallet({ signXdr: "cancel" })`). The production seam is `setWalletAdapterForTests` in `src/wallet/index.ts`.
+- `frontend/test/harness/render.tsx` renders a page with the router, query client, language and announcer already wrapped (`renderWithProviders(<BookingPage />, { route, path, session, locale })`). Call `cleanupTestClients()` in `afterEach` so query timers do not keep the process alive.
+- `frontend/test/harness/timers.ts` provides controlled timers (`enableFakeTimers`, `advanceTimers`, `disableFakeTimers`) for countdown tests.
+- `frontend/test/harness/a11y.ts` contains the small accessibility audit used by the page tests (`auditAccessibility(container)`, `formatViolations`).
+
+A flow test looks like this:
+
+```tsx
+const api = setupApi() // api.on(...) routes
+const wallet = createFakeWallet({ signXdr: "ok" })
+renderWithProviders(<BookingPage />, { route: `/book/p1?slot=${FUTURE_SLOT}`, path: "/book/:providerId", session: TEST_SESSION })
+await screen.findByText(/Step 1 · Slot held/)
+fireEvent.click(await screen.findByRole("button", { name: "Get bank details" }))
+// assert the requests, focus and the text in the announcer's polite/assertive region
+assert.equal(document.querySelector('[data-announcer="polite"]')?.textContent, "Slot held. Next step, pay the deposit by bank transfer.")
+```
+
+The existing DOM suites are `frontend/test/dom/components.test.tsx` (lock button, state labels, deposit pill, countdown, language switch), `frontend/test/dom/flows.test.tsx` (hold and lock, cancelled passkey, expired hold, open and withdraw a dispute, provider release, admin resolve) and `frontend/test/dom/pages-a11y.test.tsx` (accessibility audit for the booking, my-bookings, panel bookings, apply and admin resolutions pages, plus the filter sheet focus trap). Request-layer behaviour (timeouts, aborts, failure classes, retries, `Retry-After`, idempotency keys, duplicate POST collapsing, the offline GET queue) is covered in `frontend/test/api-client.test.ts`. The bilingual catalogue tests are in `frontend/src/i18n/i18n.test.ts`, and `frontend/src/i18n/bare-literals.test.ts` guards the migrated components against new hard-coded copy.
+
 ### The pre-pivot Soroban contract
 
 `contracts/escrow/` is a hand-written Soroban escrow from before we switched to Trustless Work. **It is not deployed and nothing in the running app calls it.** Tests still run under `npm run contracts:test`. `backend/src/chain/` and `ESCROW_CONTRACT_ID` are the same leftover. `SOROBAN_RPC_URL` is live: balance payments and passkey fee-bumps use it.

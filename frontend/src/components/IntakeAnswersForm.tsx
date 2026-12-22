@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useAnnouncer } from "./Announcer";
 
 import type { IntakeAnswer } from "../api/types";
 import { displayAnswer, isBlankAnswer } from "../lib/intakeAnswers";
@@ -23,6 +24,10 @@ export function IntakeAnswersForm({ answers, editable, onSave }: IntakeAnswersFo
   const [draft, setDraft] = useState<Record<string, string>>(() => toDraft(answers));
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState<{ text: string; isError: boolean } | undefined>();
+  const { announce } = useAnnouncer();
+  useEffect(() => {
+    if (notice) announce(notice.text, notice.isError ? "assertive" : "polite");
+  }, [notice, announce]);
 
   // A refetch (or another tab's save) replaces the stored answers; keep the
   // draft in step unless the client is mid-edit.
@@ -104,7 +109,7 @@ export function IntakeAnswersForm({ answers, editable, onSave }: IntakeAnswersFo
         </dl>
       )}
       {notice && (
-        <p className={notice.isError ? "escrow-lane__notice escrow-lane__notice--alert" : "escrow-lane__notice"} aria-live="polite">
+        <p className={notice.isError ? "escrow-lane__notice escrow-lane__notice--alert" : "escrow-lane__notice"}>
           {notice.text}
         </p>
       )}

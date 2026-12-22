@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
 
+import { useI18n } from "../i18n/I18nProvider";
+
 export interface LockButtonProps {
   /** `undefined` when idle (ready to tap); the human action name while
    * waiting on a signature -- "Create your escrow", "Lock your deposit"
@@ -63,6 +65,7 @@ export function formatUsdc(amount: string): string {
  * USDC with Pactly") and disables itself when that amount is missing.
  */
 export function LockButton({ waitingOn, actionLabel, depositAmount, disabled, blockedReason, onClick, onOpenWalletAgain }: LockButtonProps) {
+  const { t } = useI18n();
   const [showTryAgain, setShowTryAgain] = useState(false);
 
   useEffect(() => {
@@ -77,8 +80,8 @@ export function LockButton({ waitingOn, actionLabel, depositAmount, disabled, bl
   const hasUsableDeposit = isUsableDepositAmount(depositAmount);
   const depositLabel = hasUsableDeposit ? formatUsdc(depositAmount) : undefined;
   const idleLabel = depositLabel
-    ? `Lock ${depositLabel} with Pactly`
-    : "Lock with Pactly";
+    ? t("lock.lockAmountWithPactly", { amount: depositLabel })
+    : t("lock.lockWithPactly");
   const buttonLabel = actionLabel ?? idleLabel;
   // Issue #178: the wallet must not open when the server deposit is missing.
   const isDisabled = disabled || Boolean(waitingOn) || !hasUsableDeposit || Boolean(blockedReason);
@@ -86,13 +89,14 @@ export function LockButton({ waitingOn, actionLabel, depositAmount, disabled, bl
     if (!isDisabled) onClick();
   };
   const handleRetry = () => {
-    if (!isDisabled && onOpenWalletAgain) onOpenWalletAgain();
+    if (disabled || !hasUsableDeposit || blockedReason) return;
+    onOpenWalletAgain?.();
   };
 
   return (
     <div className="lock-button-group">
-      <button type="button" className="button-escrow" disabled={isDisabled} onClick={handleClick} aria-live="polite" aria-label={buttonLabel}>
-        {waitingOn ? "Locking…" : buttonLabel}
+      <button type="button" className="button-escrow" disabled={isDisabled} onClick={handleClick} aria-label={buttonLabel}>
+        {waitingOn ? t("lock.locking") : buttonLabel}
       </button>
       {waitingOn && <p className="lock-button-group__hint">{waitingOn}</p>}
       {!waitingOn && blockedReason && (
@@ -101,8 +105,8 @@ export function LockButton({ waitingOn, actionLabel, depositAmount, disabled, bl
         </p>
       )}
       {waitingOn && showTryAgain && (
-        <button type="button" className="button-ghost lock-button-group__retry" onClick={handleRetry} disabled={isDisabled} aria-label="Try again">
-          Try again
+        <button type="button" className="button-ghost lock-button-group__retry" onClick={handleRetry} disabled={Boolean(disabled || !hasUsableDeposit || blockedReason)} aria-label={t("lock.tryAgain")}>
+          {t("lock.tryAgain")}
         </button>
       )}
     </div>

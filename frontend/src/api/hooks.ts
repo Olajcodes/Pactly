@@ -2,7 +2,7 @@
  * for provider/category data. */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
-import { apiDelete, apiGet, apiPost, apiPut, ApiError } from "./client";
+import { apiDelete, apiGet, apiPost, apiPut, ApiError, createIdempotencyKey } from "./client";
 import type {
   ActionResponse,
   InPersonBalance,
@@ -64,7 +64,7 @@ import type { Session } from "../wallet";
 export function useCategories() {
   return useQuery({
     queryKey: ["categories"],
-    queryFn: () => apiGet<CategoriesResponse>("/categories"),
+    queryFn: ({ signal }) => apiGet<CategoriesResponse>("/categories", undefined, { signal }),
   });
 }
 
@@ -105,7 +105,7 @@ function buildProvidersPath(filters: DiscoverFiltersParams): string {
 export function useDiscoverProviders(filters: DiscoverFiltersParams, options: UseDiscoverProvidersOptions = {}) {
   return useQuery({
     queryKey: ["providers", filters],
-    queryFn: () => apiGet<ProvidersResponse>(buildProvidersPath(filters)),
+    queryFn: ({ signal }) => apiGet<ProvidersResponse>(buildProvidersPath(filters), undefined, { signal }),
     enabled: options.enabled ?? true,
     retry: false,
   });
@@ -119,7 +119,7 @@ export function useProviderSuggestions(query: string) {
   const trimmed = query.trim();
   return useQuery({
     queryKey: ["providers", "suggest", trimmed],
-    queryFn: () => apiGet<SuggestResponse>(`/providers/suggest?q=${encodeURIComponent(trimmed)}`),
+    queryFn: ({ signal }) => apiGet<SuggestResponse>(`/providers/suggest?q=${encodeURIComponent(trimmed)}`, undefined, { signal }),
     enabled: trimmed.length >= 2,
     retry: false,
   });
@@ -130,7 +130,7 @@ export function useProviderSuggestions(query: string) {
 export function usePublicProviderProfile(id: string | undefined, token?: string) {
   return useQuery({
     queryKey: ["providers", id, token],
-    queryFn: () => apiGet<ProviderProfile>(`/providers/${id}`, token),
+    queryFn: ({ signal }) => apiGet<ProviderProfile>(`/providers/${id}`, token, { signal }),
     enabled: Boolean(id),
     retry: false,
   });
@@ -145,7 +145,7 @@ export function usePublicProviderProfile(id: string | undefined, token?: string)
 export function useQuote(amount: string | undefined) {
   return useQuery({
     queryKey: ["quote", amount],
-    queryFn: () => apiGet<QuoteResponse>(`/quote?amount=${amount}`),
+    queryFn: ({ signal }) => apiGet<QuoteResponse>(`/quote?amount=${amount}`, undefined, { signal }),
     enabled: Boolean(amount),
     retry: false,
     staleTime: 60_000,
@@ -170,7 +170,7 @@ const CLOSED_DATES_KEY = (walletAddress: string | undefined) => ["me", "provider
 export function useOwnProviderProfile(session: Session | undefined) {
   return useQuery({
     queryKey: OWN_PROVIDER_KEY(session?.walletAddress),
-    queryFn: () => apiGet<ProviderProfile>("/me/provider", session?.token),
+    queryFn: ({ signal }) => apiGet<ProviderProfile>("/me/provider", session?.token, { signal }),
     enabled: Boolean(session),
     retry: false,
   });
@@ -257,7 +257,7 @@ export function useUpdateProviderAvailability(session: Session | undefined) {
 export function useClosedDates(session: Session | undefined) {
   return useQuery({
     queryKey: CLOSED_DATES_KEY(session?.walletAddress),
-    queryFn: () => apiGet<ClosedDatesResponse>("/me/provider/closed-dates", session?.token),
+    queryFn: ({ signal }) => apiGet<ClosedDatesResponse>("/me/provider/closed-dates", session?.token, { signal }),
     enabled: Boolean(session),
     retry: false,
   });
@@ -366,8 +366,13 @@ export function lockDeposit(bookingId: string, session: Session, rebuild = false
   return apiPost<LockResponse>(`/bookings/${bookingId}/lock`, { rebuild, anchorQuoteId }, session.token);
 }
 
-export function fundDeposit(bookingId: string, session: Session, assertionToken?: string): Promise<FundResponse> {
-  return apiPost<FundResponse>(`/bookings/${bookingId}/fund`, {}, session.token, { assertionToken });
+export function fundDeposit(
+  bookingId: string,
+  session: Session,
+  assertionToken?: string,
+  idempotencyKey?: string,
+): Promise<FundResponse> {
+  return apiPost<FundResponse>(`/bookings/${bookingId}/fund`, {}, session.token, { assertionToken, idempotencyKey });
 }
 
 /** `GET /bookings/:id` once, outside the poll -- what the booking screen
@@ -425,9 +430,12 @@ export async function fundDepositWithRetry(
   delayMs = 2500,
 ): Promise<FundResponse> {
   const REJECTED_RETRY_WINDOW_MS = 30_000;
+  // Issue #276: one idempotency key for this user action, reused on every
+  // retry so a replay returns the stored response of the first attempt.
+  const idempotencyKey = createIdempotencyKey();
   for (let attempt = 1; attempt <= attempts; attempt += 1) {
     try {
-      return await fundDeposit(bookingId, session, assertionToken);
+      return await fundDeposit(bookingId, session, assertionToken, idempotencyKey);
     } catch (error) {
       const withinRejectedWindow = Date.now() - deploySubmittedAtMs < REJECTED_RETRY_WINDOW_MS;
       const retryable =
@@ -449,7 +457,7 @@ export async function fundDepositWithRetry(
 export function useProof(id: string | undefined) {
   return useQuery({
     queryKey: ["proof", id],
-    queryFn: () => apiGet<ProofResponse>(`/proof/${id}`),
+    queryFn: ({ signal }) => apiGet<ProofResponse>(`/proof/${id}`, undefined, { signal }),
     enabled: Boolean(id),
     retry: false,
   });
@@ -466,7 +474,7 @@ const BOOKING_POLL_INTERVAL_MS = 2000;
 export function useBooking(bookingId: string | undefined, session: Session | undefined, options: { enabled?: boolean } = {}) {
   return useQuery({
     queryKey: ["bookings", bookingId],
-    queryFn: () => apiGet<BookingView>(`/bookings/${bookingId}`, session?.token),
+    queryFn: ({ signal }) => apiGet<BookingView>(`/bookings/${bookingId}`, session?.token, { signal }),
     enabled: Boolean(bookingId && session) && (options.enabled ?? true),
     retry: false,
     // Review follow-up: stop polling once a terminal `escrowState` is seen
@@ -489,7 +497,7 @@ export function useBooking(bookingId: string | undefined, session: Session | und
 export function useMyBookings(session: Session | undefined) {
   return useQuery({
     queryKey: ["me", "bookings", session?.walletAddress],
-    queryFn: () => apiGet<MyBookingsResponse>("/me/bookings", session?.token),
+    queryFn: ({ signal }) => apiGet<MyBookingsResponse>("/me/bookings", session?.token, { signal }),
     enabled: Boolean(session),
     retry: false,
   });
@@ -500,7 +508,7 @@ export function useMyBookings(session: Session | undefined) {
 export function useMyEvents(session: Session | undefined) {
   return useQuery({
     queryKey: ["me", "events", session?.walletAddress],
-    queryFn: () => apiGet<MyEventsResponse>("/me/events", session?.token),
+    queryFn: ({ signal }) => apiGet<MyEventsResponse>("/me/events", session?.token, { signal }),
     enabled: Boolean(session),
     retry: false,
   });
@@ -510,7 +518,7 @@ export function useMyEvents(session: Session | undefined) {
 export function useProviderBookings(session: Session | undefined) {
   return useQuery({
     queryKey: ["me", "provider", "bookings", session?.walletAddress],
-    queryFn: () => apiGet<ProviderBookingsResponse>("/me/provider/bookings", session?.token),
+    queryFn: ({ signal }) => apiGet<ProviderBookingsResponse>("/me/provider/bookings", session?.token, { signal }),
     enabled: Boolean(session),
     retry: false,
   });
@@ -576,7 +584,7 @@ export function resolveDispute(
 export function useAdminDisputes(session: Session | undefined) {
   return useQuery({
     queryKey: ["admin", "disputes", session?.walletAddress],
-    queryFn: () => apiGet<AdminDisputesResponse>("/admin/disputes", session?.token),
+    queryFn: ({ signal }) => apiGet<AdminDisputesResponse>("/admin/disputes", session?.token, { signal }),
     enabled: Boolean(session),
     retry: false,
   });
@@ -728,7 +736,7 @@ const CASH_OUT_KEY = (walletAddress: string | undefined) => ["me", "provider", "
 export function useCashOutBalance(session: Session | undefined) {
   return useQuery({
     queryKey: [...CASH_OUT_KEY(session?.walletAddress), "balance"],
-    queryFn: () => apiGet<CashOutBalance>("/me/provider/cash-out/balance", session?.token),
+    queryFn: ({ signal }) => apiGet<CashOutBalance>("/me/provider/cash-out/balance", session?.token, { signal }),
     enabled: Boolean(session),
   });
 }
@@ -736,7 +744,7 @@ export function useCashOutBalance(session: Session | undefined) {
 export function useCashOuts(session: Session | undefined) {
   return useQuery({
     queryKey: [...CASH_OUT_KEY(session?.walletAddress), "list"],
-    queryFn: () => apiGet<CashOutsResponse>("/me/provider/cash-outs", session?.token),
+    queryFn: ({ signal }) => apiGet<CashOutsResponse>("/me/provider/cash-outs", session?.token, { signal }),
     enabled: Boolean(session),
   });
 }
@@ -773,9 +781,9 @@ const OWN_APPLICATION_KEY = (walletAddress: string | undefined) => ["me", "provi
 export function useOwnProviderApplication(session: Session | undefined) {
   return useQuery({
     queryKey: OWN_APPLICATION_KEY(session?.walletAddress),
-    queryFn: async () => {
+    queryFn: async ({ signal }) => {
       try {
-        const response = await apiGet<OwnProviderApplicationResponse>("/me/provider/application", session?.token);
+        const response = await apiGet<OwnProviderApplicationResponse>("/me/provider/application", session?.token, { signal });
         return response.application;
       } catch (error) {
         if (error instanceof ApiError && error.code === "NO_APPLICATION") {
@@ -842,7 +850,7 @@ export function useApplicationDepositPreview(
 export function useAdminApplications(session: Session | undefined) {
   return useQuery({
     queryKey: ["admin", "applications", session?.walletAddress],
-    queryFn: () => apiGet<AdminApplicationsResponse>("/admin/applications", session?.token),
+    queryFn: ({ signal }) => apiGet<AdminApplicationsResponse>("/admin/applications", session?.token, { signal }),
     enabled: Boolean(session),
     retry: false,
   });
@@ -896,7 +904,7 @@ const FALLBACK_TRY_RATE: TryRate = {
 export function useTryRate(): TryRate {
   const query = useQuery({
     queryKey: ["rate"],
-    queryFn: () => apiGet<RateResponse>("/rate"),
+    queryFn: ({ signal }) => apiGet<RateResponse>("/rate", undefined, { signal }),
     staleTime: 60_000,
     retry: 1,
     select: (data): TryRate => {
@@ -957,7 +965,7 @@ export function joinWaitlist(
 export function useIsShopSaved(providerProfileId: string | undefined, session: Session | undefined) {
   return useQuery({
     queryKey: ["saved-shops", "check", providerProfileId, session?.walletAddress],
-    queryFn: () => apiGet<IsShopSavedResponse>(`/providers/${providerProfileId}/saved`, session?.token),
+    queryFn: ({ signal }) => apiGet<IsShopSavedResponse>(`/providers/${providerProfileId}/saved`, session?.token, { signal }),
     enabled: Boolean(providerProfileId && session),
     retry: false,
   });
@@ -967,7 +975,7 @@ export function useIsShopSaved(providerProfileId: string | undefined, session: S
 export function useSavedShops(session: Session | undefined) {
   return useQuery({
     queryKey: ["saved-shops", session?.walletAddress],
-    queryFn: () => apiGet<SavedShopsResponse>("/me/saved-shops", session?.token),
+    queryFn: ({ signal }) => apiGet<SavedShopsResponse>("/me/saved-shops", session?.token, { signal }),
     enabled: Boolean(session),
     retry: false,
   });
@@ -997,7 +1005,7 @@ const PROVIDER_INSIGHTS_KEY = (walletAddress: string | undefined) =>
 export function useDepositWeekTotals(session: Session | undefined) {
   return useQuery({
     queryKey: [...PROVIDER_INSIGHTS_KEY(session?.walletAddress), "week-totals"],
-    queryFn: () => apiGet<DepositWeekTotals>("/me/provider/deposit-week-totals", session?.token),
+    queryFn: ({ signal }) => apiGet<DepositWeekTotals>("/me/provider/deposit-week-totals", session?.token, { signal }),
     enabled: Boolean(session),
     retry: false,
   });
@@ -1008,23 +1016,8 @@ export function useDepositWeekTotals(session: Session | undefined) {
 export function useVerifiedSessionBookings(session: Session | undefined) {
   return useQuery({
     queryKey: [...PROVIDER_INSIGHTS_KEY(session?.walletAddress), "verified-sessions"],
-    queryFn: () => apiGet<VerifiedSessionsResponse>("/me/provider/verified-sessions", session?.token),
+    queryFn: ({ signal }) => apiGet<VerifiedSessionsResponse>("/me/provider/verified-sessions", session?.token, { signal }),
     enabled: Boolean(session),
     retry: false,
-  });
-}
-
-/** `PUT /me/provider/profile` -- saves only the copy the shop owns, then
- * seeds the own-profile cache with the saved view (which clears the editor's
- * unsaved marker). */
-export function useUpdateProviderProfile(session: Session | undefined) {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: (input: ProviderProfileEditInput) =>
-      apiPut<ProviderProfile>("/me/provider/profile", input, session?.token),
-    onSuccess: (profile) => {
-      queryClient.setQueryData(OWN_PROVIDER_KEY(session?.walletAddress), profile);
-      void queryClient.invalidateQueries({ queryKey: PROVIDER_INSIGHTS_KEY(session?.walletAddress) });
-    },
   });
 }

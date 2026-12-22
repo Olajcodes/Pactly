@@ -1,4 +1,6 @@
 import type { BookingLifecycle } from "../api/types";
+import { createTranslator, getActiveLocale, type Locale } from "../i18n/catalogue";
+import { useI18n } from "../i18n/I18nProvider";
 
 export interface StateLabelProps {
   lifecycle: BookingLifecycle;
@@ -14,9 +16,9 @@ export interface StateLabelProps {
 /** The spec's own "Resolved" wording, one direction per viewer per outcome
  * -- never inferred, so a new outcome value can never silently produce a
  * sentence nobody wrote. */
-const RESOLVED_OUTCOME_LABEL: Record<"client" | "provider", Record<"refund-client" | "pay-provider", string>> = {
-  client: { "refund-client": "Refunded to you", "pay-provider": "Paid to the provider" },
-  provider: { "refund-client": "Refunded to the client", "pay-provider": "Paid to you" },
+const RESOLVED_OUTCOME_KEYS: Record<"client" | "provider", Record<"refund-client" | "pay-provider", "state.resolvedRefundYou" | "state.resolvedPaidProvider" | "state.resolvedRefundClient" | "state.resolvedPaidYou">> = {
+  client: { "refund-client": "state.resolvedRefundYou", "pay-provider": "state.resolvedPaidProvider" },
+  provider: { "refund-client": "state.resolvedRefundClient", "pay-provider": "state.resolvedPaidYou" },
 };
 
 /**
@@ -27,24 +29,26 @@ const RESOLVED_OUTCOME_LABEL: Record<"client" | "provider", Record<"refund-clien
  * outcome in words. Exported separately from the component so a page can
  * also use the plain text (a `<title>`, a test) without rendering the pill.
  */
-export function bookingStateLabel({ lifecycle, viewer }: StateLabelProps): string {
+export function bookingStateLabel({ lifecycle, viewer, declined, locale }: StateLabelProps & { locale?: Locale }): string {
+  const t = createTranslator(locale ?? getActiveLocale());
+  if (declined) return t("state.declined");
   switch (lifecycle.action) {
     case "funded":
-      return "Funded";
+      return t("state.funded");
     case "completed":
-      return "Appointment completed";
+      return t("state.completed");
     case "approved":
-      return "Ready to release";
+      return t("state.readyToRelease");
     case "disputed":
-      return "In resolution";
+      return t("state.inResolution");
     case "released":
-      return "Released";
+      return t("state.released");
     case "resolved": {
-      const outcomeLabel = lifecycle.outcome ? RESOLVED_OUTCOME_LABEL[viewer][lifecycle.outcome] : undefined;
-      return outcomeLabel ? `Resolved · ${outcomeLabel}` : "Resolved";
+      const outcomeKey = lifecycle.outcome ? RESOLVED_OUTCOME_KEYS[viewer][lifecycle.outcome] : undefined;
+      return outcomeKey ? `${t("state.resolved")} · ${t(outcomeKey)}` : t("state.resolved");
     }
     default:
-      return "Waiting for your lock";
+      return t("state.waitingForLock");
   }
 }
 
@@ -60,9 +64,14 @@ function stateTone(action: BookingLifecycle["action"]): "neutral" | "positive" |
  * removing the class still leaves a complete sentence.
  */
 export function StateLabel(props: StateLabelProps) {
+  const { t, locale } = useI18n();
   if (props.declined) {
-    return <span className="state-label state-label--neutral">Declined by the shop</span>;
+    return <span className="state-label state-label--neutral">{t("state.declined")}</span>;
   }
   const tone = stateTone(props.lifecycle.action);
-  return <span className={`state-label state-label--${tone}`}>{bookingStateLabel(props)}</span>;
+  return (
+    <span className={`state-label state-label--${tone}`} data-tone={tone}>
+      {bookingStateLabel({ ...props, locale })}
+    </span>
+  );
 }

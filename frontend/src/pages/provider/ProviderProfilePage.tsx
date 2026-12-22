@@ -3,6 +3,7 @@ import { Link, useParams, useSearchParams } from "react-router";
 
 import {
   joinWaitlist,
+  useVerifiedSessionBookings,
   saveShop,
   submitShopReport,
   unsaveShop,
@@ -27,6 +28,9 @@ export function ProviderProfilePage() {
   const { id } = useParams<{ id: string }>();
   const [searchParams, setSearchParams] = useSearchParams();
   const [session] = useState<Session | undefined>(() => getSession());
+  const { data: profile, isLoading, error } = usePublicProviderProfile(id, session?.token);
+  const verifiedSessionsQuery = useVerifiedSessionBookings(session);
+  const [showVerifiedSessions, setShowVerifiedSessions] = useState(false);
   const { data: savedData, refetch: refetchSaved } = useIsShopSaved(id, session);
   const [savingState, setSavingState] = useState<"idle" | "saving" | "unsaving">("idle");
   const [saveNotice, setSaveNotice] = useState<string | undefined>();

@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { useAnnouncer } from "./Announcer";
 
 import { ApiError } from "../api/client";
 import { declineHold } from "../api/hooks";
@@ -21,6 +22,10 @@ export function DeclineHoldButton({ id, session, onDeclined, onUnauthorized }: D
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | undefined>(undefined);
+  const { announce } = useAnnouncer();
+  useEffect(() => {
+    if (notice) announce(notice, "assertive");
+  }, [notice, announce]);
 
   async function handleDecline(): Promise<void> {
     if (!session || busy) return;
@@ -65,7 +70,7 @@ export function DeclineHoldButton({ id, session, onDeclined, onUnauthorized }: D
         </div>
       )}
       {notice && (
-        <p className="booking-card__notice booking-card__notice--alert" aria-live="polite">
+        <p className="booking-card__notice booking-card__notice--alert">
           {notice}
         </p>
       )}

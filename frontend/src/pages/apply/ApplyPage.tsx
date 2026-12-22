@@ -78,6 +78,7 @@ function formFromApplication(application: ProviderApplication, rate: string, dec
  * decides (Story 4.2).
  */
 export function ApplyPage() {
+  const [signInError, setSignInError] = useState<string | undefined>(undefined);
   const [session, setSession] = useState<Session | undefined>(() => getSession());
 
   const categoriesQuery = useCategories();
@@ -134,7 +135,7 @@ export function ApplyPage() {
         </ol>
         <SignInPanel
           onSignedIn={setSession}
-          onRateLimited={(waitMs) => setError(`Too many failed sign-in attempts. Please wait ${Math.ceil(waitMs / 1000)} second${Math.ceil(waitMs / 1000) !== 1 ? "s" : ""} before trying again.`}
+          onRateLimited={(waitMs) => setSignInError(`Too many failed sign-in attempts. Please wait ${Math.ceil(waitMs / 1000)} second${Math.ceil(waitMs / 1000) !== 1 ? "s" : ""} before trying again.`)}
           intro="Sign in with your passkey — no email, no password, no wallet app. First time here? The same tap creates your account."
         />
       </div>
@@ -349,20 +350,20 @@ function ApplicationForm({ session, initial, categories, pending, error, submitL
       <div className="apply-form__row">
         <div className="field">
           <label htmlFor="apply-name">Shop or your name</label>
-          <input id="apply-name" value={values.name} onChange={(e) => set("name", e.target.value)} autoComplete="organization" required />
-          {details.name && <p className="field__error">{details.name}</p>}
+          <input id="apply-name" value={values.name} onChange={(e) => set("name", e.target.value)} autoComplete="organization" required aria-invalid={Boolean(details.name)} aria-describedby={details.name ? "apply-name-error" : undefined} />
+          {details.name && <p id="apply-name-error" className="field__error">{details.name}</p>}
         </div>
         <div className="field">
           <label htmlFor="apply-title">What you do</label>
-          <input id="apply-title" value={values.title} onChange={(e) => set("title", e.target.value)} placeholder="Barber · cut and beard" required />
-          {details.title && <p className="field__error">{details.title}</p>}
+          <input id="apply-title" value={values.title} onChange={(e) => set("title", e.target.value)} placeholder="Barber · cut and beard" required aria-invalid={Boolean(details.title)} aria-describedby={details.title ? "apply-title-error" : undefined} />
+          {details.title && <p id="apply-title-error" className="field__error">{details.title}</p>}
         </div>
       </div>
 
       <div className="apply-form__row">
         <div className="field">
           <label htmlFor="apply-category">Category</label>
-          <select id="apply-category" value={values.categoryId} onChange={(e) => set("categoryId", e.target.value)} required>
+          <select id="apply-category" value={values.categoryId} onChange={(e) => set("categoryId", e.target.value)} required aria-invalid={Boolean(details.categoryId)} aria-describedby={details.categoryId ? "apply-category-error" : undefined}>
             <option value="">Pick one</option>
             {categories.map((category) => (
               <option key={category.id} value={category.id}>
@@ -370,38 +371,38 @@ function ApplicationForm({ session, initial, categories, pending, error, submitL
               </option>
             ))}
           </select>
-          {details.categoryId && <p className="field__error">{details.categoryId}</p>}
+          {details.categoryId && <p id="apply-category-error" className="field__error">{details.categoryId}</p>}
         </div>
         <div className="field">
           <label htmlFor="apply-location">Where</label>
-          <input id="apply-location" value={values.location} onChange={(e) => set("location", e.target.value)} placeholder="Moda, Kadıköy, Istanbul" autoComplete="street-address" required />
-          {details.location && <p className="field__error">{details.location}</p>}
+          <input id="apply-location" value={values.location} onChange={(e) => set("location", e.target.value)} placeholder="Moda, Kadıköy, Istanbul" autoComplete="street-address" required aria-invalid={Boolean(details.location)} aria-describedby={details.location ? "apply-location-error" : undefined} />
+          {details.location && <p id="apply-location-error" className="field__error">{details.location}</p>}
         </div>
       </div>
 
       <div className="field">
         <label htmlFor="apply-description">The service, in a few sentences</label>
-        <textarea id="apply-description" rows={3} value={values.serviceDescription} onChange={(e) => set("serviceDescription", e.target.value)} required />
-        <p className="field__hint">Clients search this text. Say what happens in the chair, the room or the call.</p>
-        {details.serviceDescription && <p className="field__error">{details.serviceDescription}</p>}
+        <textarea id="apply-description" rows={3} value={values.serviceDescription} onChange={(e) => set("serviceDescription", e.target.value)} required aria-invalid={Boolean(details.serviceDescription)} aria-describedby={details.serviceDescription ? "apply-description-hint apply-description-error" : "apply-description-hint"} />
+        <p id="apply-description-hint" className="field__hint">Clients search this text. Say what happens in the chair, the room or the call.</p>
+        {details.serviceDescription && <p id="apply-description-error" className="field__error">{details.serviceDescription}</p>}
       </div>
 
       <div className="apply-form__row">
         <div className="field">
           <label htmlFor="apply-format">Session format</label>
-          <select id="apply-format" value={values.sessionFormat} onChange={(e) => set("sessionFormat", e.target.value)}>
+          <select id="apply-format" value={values.sessionFormat} onChange={(e) => set("sessionFormat", e.target.value)} aria-invalid={Boolean(details.sessionFormat)} aria-describedby={details.sessionFormat ? "apply-format-error" : undefined}>
             {SESSION_FORMATS.map((format) => (
               <option key={format} value={format}>
                 {formatSessionFormat(format)}
               </option>
             ))}
           </select>
-          {details.sessionFormat && <p className="field__error">{details.sessionFormat}</p>}
+          {details.sessionFormat && <p id="apply-format-error" className="field__error">{details.sessionFormat}</p>}
         </div>
         <div className="field">
           <label htmlFor="apply-length">Session length (minutes)</label>
-          <input id="apply-length" type="number" inputMode="numeric" min={15} max={240} step={5} value={values.sessionLengthMinutes} onChange={(e) => set("sessionLengthMinutes", e.target.value)} required />
-          {details.sessionLengthMinutes && <p className="field__error">{details.sessionLengthMinutes}</p>}
+          <input id="apply-length" type="number" inputMode="numeric" min={15} max={240} step={5} value={values.sessionLengthMinutes} onChange={(e) => set("sessionLengthMinutes", e.target.value)} required aria-invalid={Boolean(details.sessionLengthMinutes)} aria-describedby={details.sessionLengthMinutes ? "apply-length-error" : undefined} />
+          {details.sessionLengthMinutes && <p id="apply-length-error" className="field__error">{details.sessionLengthMinutes}</p>}
         </div>
       </div>
 
@@ -409,18 +410,18 @@ function ApplicationForm({ session, initial, categories, pending, error, submitL
       <div className="apply-form__row">
         <div className="field">
           <label htmlFor="apply-price">Price ({currency || "Currency unavailable"})</label>
-          <input id="apply-price" inputMode="decimal" value={values.price} onChange={(e) => set("price", e.target.value)} onBlur={() => setPriceTouched(true)} placeholder="1200 or 1.200,50" required />
+          <input id="apply-price" inputMode="decimal" value={values.price} onChange={(e) => set("price", e.target.value)} onBlur={() => setPriceTouched(true)} placeholder="1200 or 1.200,50" required aria-invalid={Boolean((priceTouched || values.price.trim() !== "") && !priceSmallestUnit) || Boolean(details.priceAmount || previewDetails.priceAmount)} aria-describedby={(priceTouched || values.price.trim() !== "") && !priceSmallestUnit || details.priceAmount || previewDetails.priceAmount ? "apply-price-error" : undefined} />
           {(priceTouched || values.price.trim() !== "") && !priceSmallestUnit && (
-            <p className="field__error">Enter the price using up to {decimals} decimals.</p>
+            <p id="apply-price-error" className="field__error">Enter the price using up to {decimals} decimals.</p>
           )}
           {(details.priceAmount || previewDetails.priceAmount) && (
-            <p className="field__error">{details.priceAmount ?? previewDetails.priceAmount}</p>
+            <p id="apply-price-error" className="field__error">{details.priceAmount ?? previewDetails.priceAmount}</p>
           )}
         </div>
         <div className="field">
           <label htmlFor="apply-deposit">Deposit rate (%)</label>
-          <input id="apply-deposit" type="number" inputMode="decimal" min={0.01} max={100} step={0.5} value={values.depositRatePercent} onChange={(e) => set("depositRatePercent", e.target.value)} required />
-          <p className="field__hint">
+          <input id="apply-deposit" type="number" inputMode="decimal" min={0.01} max={100} step={0.5} value={values.depositRatePercent} onChange={(e) => set("depositRatePercent", e.target.value)} required aria-invalid={Boolean(details.depositRateBps || previewDetails.depositRateBps)} aria-describedby={details.depositRateBps || previewDetails.depositRateBps ? "apply-deposit-hint apply-deposit-error" : "apply-deposit-hint"} />
+          <p id="apply-deposit-hint" className="field__hint">
             {deposit
               ? `Clients lock ${formatTryAmount(deposit)} in escrow when they book.`
               : previewFailed
@@ -428,16 +429,16 @@ function ApplicationForm({ session, initial, categories, pending, error, submitL
                 : "Typical rate 20-30%. Held in escrow by Trustless Work."}
           </p>
           {(details.depositRateBps || previewDetails.depositRateBps) && (
-            <p className="field__error">{details.depositRateBps ?? previewDetails.depositRateBps}</p>
+            <p id="apply-deposit-error" className="field__error">{details.depositRateBps ?? previewDetails.depositRateBps}</p>
           )}
         </div>
       </div>
       <div className="apply-form__row">
         <div className="field">
           <label htmlFor="apply-window">Free cancellation until (hours before)</label>
-          <input id="apply-window" type="number" inputMode="numeric" min={0} max={720} value={values.cancellationWindowHours} onChange={(e) => set("cancellationWindowHours", e.target.value)} required />
-          <p className="field__hint">Cancelling later than this enters resolution under your booking policy.</p>
-          {details.cancellationWindowHours && <p className="field__error">{details.cancellationWindowHours}</p>}
+          <input id="apply-window" type="number" inputMode="numeric" min={0} max={720} value={values.cancellationWindowHours} onChange={(e) => set("cancellationWindowHours", e.target.value)} required aria-invalid={Boolean(details.cancellationWindowHours)} aria-describedby={details.cancellationWindowHours ? "apply-window-hint apply-window-error" : "apply-window-hint"} />
+          <p id="apply-window-hint" className="field__hint">Cancelling later than this enters resolution under your booking policy.</p>
+          {details.cancellationWindowHours && <p id="apply-window-error" className="field__error">{details.cancellationWindowHours}</p>}
         </div>
       </div>
 

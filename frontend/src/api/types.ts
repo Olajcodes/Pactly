@@ -79,6 +79,10 @@ export interface ProviderProfile {
   slots: number[];
   /** Issue #65: present on the owner's own profile only. */
   breaks?: ProviderBreak[];
+  /** Shop notice shown on the public profile. */
+  noticeText?: string | null;
+  /** UTC epoch seconds when the notice expires. */
+  noticeEndDate?: number | null;
   /** Issue #3: verified reviews, newest first. */
   reviews: ProviderReview[];
 }
@@ -88,7 +92,8 @@ export interface ProviderReview {
   id: string;
   bookingId: string;
   rating: number;
-  comment: string;
+  /** Optional review text. */
+  comment?: string | null;
   /** UTC epoch seconds. */
   createdAt: number;
 }
@@ -911,10 +916,4 @@ export interface ProviderProfileEditInput {
 }
 
 /** A verified review on a public profile (issue #3). */
-export interface ProviderReview {
-  id: string;
-  bookingId: string;
-  rating: number;
-  comment: string | null;
-  createdAt: number;
-}
+export type { ProviderReview as ProviderReviewView };

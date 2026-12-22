@@ -10,6 +10,7 @@ import { TryAmount } from "../../components/TryAmount";
 import { shortenStellarId } from "../../lib/stellar";
 import { formatSlotDay, formatSlotTime } from "../../lib/time";
 import { SignInPanel } from "../../components/SignInPanel";
+import { useAnnouncer } from "../../components/Announcer";
 import { assertMoneyAction, getSession, signOut, signXdr, type Session } from "../../wallet";
 import type { AdminDisputeListItem, DisputeOutcome } from "../../api/types";
 
@@ -49,10 +50,15 @@ function DisputeRow({
   onResolved: () => void;
   onUnauthorized: () => void;
 }) {
+  const { announce } = useAnnouncer();
   const [busy, setBusy] = useState<DisputeOutcome | undefined>(undefined);
   const [error, setError] = useState<string | undefined>(undefined);
   const [hashCopied, setHashCopied] = useState(false);
   const resolvePending = dispute.pendingAction === "resolve";
+
+  useEffect(() => {
+    if (error) announce(error, "assertive");
+  }, [error, announce]);
 
   // Issue #131: an evidence hash is a stored value, never fetched or
   // interpreted as a URL (even one shaped like "https://...") -- it is only
@@ -98,6 +104,7 @@ function DisputeRow({
         return;
       }
       await submitSignedTransaction(dispute.bookingId, signedXdr, session);
+      announce(outcome === "refund-client" ? "Resolved. The client is refunded." : "Resolved. The provider is paid.");
       onResolved();
     } catch (submitError) {
       if (submitError instanceof ApiError && submitError.status === 401) {
@@ -176,7 +183,7 @@ function DisputeRow({
         )}
       </div>
       {resolvePending ? (
-        <p className="booking-card__notice" aria-live="polite">
+        <p className="booking-card__notice" data-notice="status">
           Waiting for the network to confirm.
         </p>
       ) : (
@@ -190,7 +197,7 @@ function DisputeRow({
         </div>
       )}
       {error && (
-        <p className="booking-card__notice booking-card__notice--alert" role="alert">
+        <p className="booking-card__notice booking-card__notice--alert" data-notice="alert">
           {error}
         </p>
       )}
@@ -211,6 +218,7 @@ function DisputeRow({
  * than sitting on a dead token.
  */
 export function ResolutionsPage() {
+  const [signInError, setSignInError] = useState<string | undefined>(undefined);
   const [session, setSession] = useState<Session | undefined>(() => getSession());
   const [sessionExpired, setSessionExpired] = useState(false);
 
@@ -246,7 +254,7 @@ export function ResolutionsPage() {
             <p>Your session ended. Sign in again to continue.</p>
           </div>
         )}
-        <SignInPanel onSignedIn={handleSignedIn} onRateLimited={(waitMs) => setError(`Too many failed sign-in attempts. Please wait ${Math.ceil(waitMs / 1000)} second${Math.ceil(waitMs / 1000) !== 1 ? "s" : ""} before trying again.`)} />
+        <SignInPanel onSignedIn={handleSignedIn} onRateLimited={(waitMs) => setSignInError(`Too many failed sign-in attempts. Please wait ${Math.ceil(waitMs / 1000)} second${Math.ceil(waitMs / 1000) !== 1 ? "s" : ""} before trying again.`)} />
       </div>
     );
   }

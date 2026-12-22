@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { useAnnouncer } from "./Announcer";
 
 import { describeEscrowConfirmation } from "../lib/escrowConfirmation";
 
@@ -22,10 +23,14 @@ export interface EscrowConfirmationProps {
 export function EscrowConfirmation({ contractId, unavailableMessage, onConfirm, onCancel }: EscrowConfirmationProps) {
   const view = describeEscrowConfirmation(contractId);
   const [copied, setCopied] = useState(false);
+  const { announce } = useAnnouncer();
+  useEffect(() => {
+    if (copied) announce("Escrow ID copied.");
+  }, [copied, announce]);
 
   if (view.kind === "unavailable") {
     return (
-      <div className="escrow-confirmation" role="alert">
+      <div className="escrow-confirmation" data-notice="alert">
         <p className="escrow-confirmation__title">{view.code}</p>
         <p className="escrow-confirmation__text">{unavailableMessage ?? "Your deposit is untouched."}</p>
       </div>
@@ -45,7 +50,7 @@ export function EscrowConfirmation({ contractId, unavailableMessage, onConfirm, 
     <div className="escrow-confirmation" role="group" aria-label="Confirm your escrow">
       <p className="escrow-confirmation__title">You are about to fund this escrow</p>
       <code className="escrow-confirmation__id">{view.contractId}</code>
-      <button type="button" className="button-ghost escrow-confirmation__copy" onClick={() => void copyContractId()} aria-live="polite">
+      <button type="button" className="button-ghost escrow-confirmation__copy" onClick={() => void copyContractId()}>
         {copied ? "Copied" : "Copy escrow ID"}
       </button>
       <button type="button" className="button-escrow" onClick={() => onConfirm?.()}>

@@ -22,6 +22,11 @@ import {
 /** AC5: six skeleton cards match the real card layout on first load. */
 const SKELETON_COUNT = 6;
 
+const AVAILABILITY_VALUES = new Set<DiscoverAvailability>(["24h", "week"]);
+const NON_NEGATIVE_INTEGER_STRING = /^(0|[1-9]\d*)$/;
+const MIN_DEPOSIT_RATE_BPS_FILTER = 1;
+const MAX_DEPOSIT_RATE_BPS_FILTER = 10000;
+
 /**
  * `/discover` -- the Discover page, in the "Editorial Warmth" format
  * adopted app-wide 2026-09-20 (see `styles/tokens.css`'s own header):
@@ -76,7 +81,9 @@ export function DiscoverPage() {
       : undefined;
   const whenRaw = searchParams.get("when");
   const availability = whenRaw && AVAILABILITY_VALUES.has(whenRaw as DiscoverAvailability) ? (whenRaw as DiscoverAvailability) : undefined;
-  const sort = searchParams.get("sort") ?? undefined;
+  const rawSort = searchParams.get("sort") ?? undefined;
+  const sort = rawSort as DiscoverSort | undefined;
+  const neighborhood = searchParams.get("neighborhood") ?? "";
 
   function updateParams(mutate: (params: URLSearchParams) => void): void {
     const next = new URLSearchParams(searchParams);
@@ -127,6 +134,13 @@ export function DiscoverPage() {
       } else {
         params.delete("maxPrice");
       }
+    });
+  }
+
+  function setNeighborhood(next: string | undefined): void {
+    updateParams((params) => {
+      if (next && next.trim()) params.set("neighborhood", next.trim());
+      else params.delete("neighborhood");
     });
   }
 
@@ -208,7 +222,7 @@ export function DiscoverPage() {
   // backend already returned (soonest first), so the URL stays the only
   // source of truth for both.
   const visibleProviders = useMemo(
-    () => applyDiscoverView(providers, neighborhood, sort),
+    () => applyDiscoverView(providers, neighborhood, sort ?? DEFAULT_DISCOVER_SORT),
     [providers, neighborhood, sort],
   );
   const [featured, ...rest] = visibleProviders;
@@ -222,6 +236,14 @@ export function DiscoverPage() {
     minPrice !== undefined || maxPrice !== undefined ? { key: "price", label: "price range" } : undefined,
     maxDepositBps !== undefined ? { key: "deposit", label: "deposit cap" } : undefined,
   ].filter((chip): chip is { key: string; label: string } => chip !== undefined);
+
+  function clearAllFilters(): void {
+    updateParams((params) => {
+      for (const key of ["q", "category", "format", "minPrice", "maxPrice", "maxDepositBps", "when", "sort", "neighborhood"]) {
+        params.delete(key);
+      }
+    });
+  }
 
   const hasAnythingToLoosen = Boolean(q) || filterChips.length > 0 || availability !== undefined;
   const browseLabel = selectedCategoryName && hasAnythingToLoosen ? `Browse all of ${selectedCategoryName}` : "Browse all providers";
@@ -253,6 +275,8 @@ export function DiscoverPage() {
     onAvailabilityChange: setAvailability,
     sort,
     onSortChange: setSort,
+    neighborhood,
+    onNeighborhoodChange: setNeighborhood,
   };
 
   const resultsQualifier = q.trim() ? q.trim() : selectedCategoryName;
@@ -321,7 +345,7 @@ export function DiscoverPage() {
 
       {categoriesQuery.isError ? (
         <div className="banner banner--alert">
-          <p>Connection dropped. Your deposit is untouched.</p>
+          <p>Connection dropped. Try again.</p>
           <button type="button" className="button-ghost" onClick={() => categoriesQuery.refetch()}>
             Try again
           </button>
@@ -352,7 +376,7 @@ export function DiscoverPage() {
                 </>
               ) : providersQuery.isError ? (
                 <div className="banner banner--alert">
-                  <p>Connection dropped. Your deposit is untouched.</p>
+                  <p>Connection dropped. Try again.</p>
                   <button type="button" className="button-ghost" onClick={() => providersQuery.refetch()}>
                     Try again
                   </button>

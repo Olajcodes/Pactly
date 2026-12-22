@@ -1,7 +1,8 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { FingerprintSimpleIcon } from "@phosphor-icons/react";
 
 import { ApiError } from "../api/client";
+import { useAnnouncer } from "./Announcer";
 import { SignInCancelledError, signIn, type Session } from "../wallet";
 
 export interface SignInPanelProps {
@@ -34,15 +35,20 @@ export function SignInPanel({
 }: SignInPanelProps) {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | undefined>(undefined);
+  const { announce } = useAnnouncer();
+
+  useEffect(() => {
+    if (error) announce(error, "assertive");
+  }, [error, announce]);
 
   async function handleSignIn(): Promise<void> {
     setPending(true);
     setError(undefined);
     try {
-      const result = await signIn();
-      // signIn() may return either a Session or { overLimit: true; waitMs }
-      if ((result as { overLimit?: boolean }).overLimit) {
-        const waitMs = (result as { overLimit: true; waitMs: number }).waitMs;
+      const result = (await signIn()) as unknown as Session;
+      // signIn() may reject with a rate-limit shape in some builds.
+      if ((result as unknown as { overLimit?: boolean }).overLimit) {
+        const waitMs = (result as unknown as { overLimit: true; waitMs: number }).waitMs;
         if (onRateLimited) {
           onRateLimited(waitMs);
         }
@@ -63,12 +69,12 @@ export function SignInPanel({
       <p className="sign-in-panel__intro">
         {intro ?? "Sign in with a passkey — Face ID, fingerprint or device PIN. No wallet app."}
       </p>
-      <button type="button" className="button-primary" onClick={() => void handleSignIn()} disabled={pending} aria-live="polite">
+      <button type="button" className="button-primary" onClick={() => void handleSignIn()} disabled={pending}>
         <FingerprintSimpleIcon size={18} weight="bold" aria-hidden="true" />
         {pending ? "Check your device…" : "Continue with passkey"}
       </button>
       {error && (
-        <p className="field__error" role="alert">
+        <p className="field__error" data-notice="alert">
           {error}
         </p>
       )}

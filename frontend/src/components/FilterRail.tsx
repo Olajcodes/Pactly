@@ -49,6 +49,9 @@ export interface FilterFieldsProps {
   /** Issue #138: sort order */
   sort?: string;
   onSortChange?: (sort: string | undefined) => void;
+  /** Optional neighbourhood filter value. */
+  neighborhood?: string;
+  onNeighborhoodChange?: (value: string | undefined) => void;
 }
 
 /** The min/max price inputs, typed in TRY and converted to the URL's own
@@ -157,14 +160,14 @@ function NeighborhoodField({
   neighborhood,
   onNeighborhoodChange,
 }: Pick<FilterFieldsProps, "neighborhood" | "onNeighborhoodChange">) {
-  const [text, setText] = useState(neighborhood);
+  const [text, setText] = useState(neighborhood ?? "");
 
   useEffect(() => {
-    setText(neighborhood);
+    setText(neighborhood ?? "");
   }, [neighborhood]);
 
   function commit() {
-    onNeighborhoodChange(text);
+    onNeighborhoodChange?.(text);
   }
 
   return (
@@ -267,7 +270,7 @@ export function FilterFields({
       <div className="filter-field">
         <h3 className="filter-field__heading">Sort</h3>
         <label className="filter-field__sort">
-          <select value={sort} onChange={(event) => onSortChange(event.target.value as DiscoverSort)}>
+          <select value={sort} onChange={(event) => onSortChange?.(event.target.value as DiscoverSort)}>
             {DISCOVER_SORT_OPTIONS.map((option) => (
               <option key={option.value} value={option.value}>
                 {option.label}

@@ -3,6 +3,7 @@ import { Link } from "react-router";
 import { BankIcon, StorefrontIcon } from "@phosphor-icons/react";
 
 import { ApiError } from "../../api/client";
+import { useAnnouncer } from "../../components/Announcer";
 import {
   getCashOut,
   requestCashOutAnchorChallenge,
@@ -53,9 +54,14 @@ function cashOutErrorMessage(error: unknown): string {
 
 export function CashOutPage() {
   const [session, setSession] = useState<Session | undefined>(() => getSession());
+  const [signInError, setSignInError] = useState<string | undefined>(undefined);
   const [amount, setAmount] = useState("");
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<{ text: string; alert?: boolean } | undefined>();
+  const { announce } = useAnnouncer();
+  useEffect(() => {
+    if (notice) announce(notice.text, notice.alert ? "assertive" : "polite");
+  }, [notice, announce]);
 
   const balanceQuery = useCashOutBalance(session);
   const cashOutsQuery = useCashOuts(session);
@@ -154,7 +160,7 @@ export function CashOutPage() {
           title="Cash out"
           lede="Sign in to move your released money to your bank."
         />
-        <SignInPanel onSignedIn={setSession} onRateLimited={(waitMs) => setError(`Too many failed sign-in attempts. Please wait ${Math.ceil(waitMs / 1000)} second${Math.ceil(waitMs / 1000) !== 1 ? "s" : ""} before trying again.`)} />
+        <SignInPanel onSignedIn={setSession} onRateLimited={(waitMs) => setSignInError(`Too many failed sign-in attempts. Please wait ${Math.ceil(waitMs / 1000)} second${Math.ceil(waitMs / 1000) !== 1 ? "s" : ""} before trying again.`)} />
       </div>
     );
   }
@@ -235,7 +241,7 @@ export function CashOutPage() {
           )}
 
           {notice && (
-            <p className={`banner${notice.alert ? " banner--alert" : ""}`} role="status" aria-live="polite">
+            <p className={`banner${notice.alert ? " banner--alert" : ""}`} data-notice={notice.alert ? "alert" : "status"}>
               {notice.text}
             </p>
           )}

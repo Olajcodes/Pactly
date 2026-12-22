@@ -21,7 +21,8 @@ export interface TryAmountProps {
   /** Integer string, USDC smallest units (AD-7) -- the amount as the API
    * holds it. The conversion to lira happens here and nowhere else. */
   amount: string;
-  /** Currency code from the anchor's quote (e.g. "TRY" or "USD"). If   * omitted, falls back to the rate's currency from `useTryRate`. */
+  /** Currency code from the anchor's quote (e.g. "TRY" or "USD"). If
+   * omitted, falls back to the rate's currency from `useTryRate`. */
   currency?: string;
   /** Appended to the element's own `tabular-nums`. */
   className?: string;
@@ -30,11 +31,13 @@ export interface TryAmountProps {
 /**
  * THE way an amount reaches a screen: `"2,912.46 TRY"` at the backend's
  * current rate (`useTryRate`), prefixed "≈" only while the built-in
- * fallback rate is in use. Renders a `<span>` so it can sit inside any * `<strong>`, `<dd>` or `<td>` the caller already styles.
+ * fallback rate is in use. Renders a `<span>` so it can sit inside any
+ * `<strong>`, `<dd>` or `<td>` the caller already styles.
  */
 export function TryAmount({ amount, currency, className }: TryAmountProps) {
   const format = useFormatTry();
-  const currencyCode = currency ?? useTryRate().currency;
+  const rateInfo = useTryRate();
+  const currencyCode = currency ?? rateInfo.currency;
   return <span className={className ? `tabular-nums ${className}` : "tabular-nums"}>{format(amount)} {currencyCode}</span>;
 }
 

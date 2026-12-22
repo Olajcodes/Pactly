@@ -1,5 +1,8 @@
 import { Link, Route, Routes } from "react-router";
 
+import { LOCALES, LOCALE_LABELS, type Locale } from "./i18n/catalogue";
+import { useI18n } from "./i18n/I18nProvider";
+
 import { LandingPage } from "./pages/landing/LandingPage";
 import { DiscoverPage } from "./pages/discover/DiscoverPage";
 import { ProviderProfilePage } from "./pages/provider/ProviderProfilePage";
@@ -19,20 +22,35 @@ import { ApplyPage } from "./pages/apply/ApplyPage";
  * escrow-provenance note DESIGN.md/EXPERIENCE.md require to be visible
  * even before any booking exists. */
 function TopBar() {
+  const { locale, setLocale, t } = useI18n();
   return (
     <div className="top-bar">
       <Link to="/" className="top-bar__brand">
         Pactly
       </Link>
-      <span className="top-bar__escrow-note">Deposits held in escrow by Trustless Work</span>
+      <span className="top-bar__escrow-note">{t("app.escrowNote")}</span>
       <nav className="top-bar__nav">
-        <Link to="/discover">Discover</Link>
-        <Link to="/me/bookings">My bookings</Link>
-        <Link to="/me/events">My events</Link>
-        <Link to="/panel/bookings">Provider panel</Link>
+        <Link to="/discover">{t("app.discover")}</Link>
+        <Link to="/me/bookings">{t("app.myBookings")}</Link>
+        <Link to="/me/events">{t("app.myEvents")}</Link>
+        <Link to="/panel/bookings">{t("app.providerPanel")}</Link>
         <Link to="/providers/apply" className="button-ghost">
-          List your shop
+          {t("app.listYourShop")}
         </Link>
+        <label className="top-bar__language">
+          <span className="visually-hidden">{t("app.language")}</span>
+          <select
+            aria-label={t("app.language")}
+            value={locale}
+            onChange={(event) => setLocale(event.target.value as Locale)}
+          >
+            {LOCALES.map((option) => (
+              <option key={option} value={option}>
+                {LOCALE_LABELS[option]}
+              </option>
+            ))}
+          </select>
+        </label>
       </nav>
     </div>
   );

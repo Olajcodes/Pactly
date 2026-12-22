@@ -41,6 +41,22 @@ export class SignInCancelledError extends Error {
   }
 }
 
+/** Issue #273: test seam. Tests swap the passkey kit for a fake that can
+ * succeed, be cancelled or fail at each call. Never set in production. */
+export interface WalletAdapter {
+  getSession: () => Session | undefined;
+  signIn: () => Promise<Session>;
+  signOut: () => void;
+  signXdr: (unsignedXdr: string, walletAddress: string) => Promise<string>;
+  assertMoneyAction: (session: Session) => Promise<string>;
+}
+
+let testAdapter: WalletAdapter | undefined;
+
+export function setWalletAdapterForTests(adapter: WalletAdapter | undefined): void {
+  testAdapter = adapter;
+}
+
 let kitSingleton: PasskeyKit | undefined;
 const storage = new IndexedDBStorage();
 
@@ -97,6 +113,7 @@ function normaliseSignerExpiration(kit: PasskeyKit): void {
 }
 
 export function getSession(): Session | undefined {
+  if (testAdapter) return testAdapter.getSession();
   try {
     const raw = sessionStorage.getItem(SESSION_STORAGE_KEY);
     if (!raw) {
@@ -131,6 +148,10 @@ function saveSession(session: Session): void {
 }
 
 export function signOut(): void {
+  if (testAdapter) {
+    testAdapter.signOut();
+    return;
+  }
   try {
     sessionStorage.removeItem(SESSION_STORAGE_KEY);
   } catch {
@@ -216,6 +237,7 @@ async function createAndDeploy(): Promise<Session> {
  * new visitor is not asked to "log in" to a wallet they do not have.
  */
 export async function signIn(): Promise<Session> {
+  if (testAdapter) return testAdapter.signIn();
   let session: Session;
   const stored = await storage.getAll();
   try {
@@ -285,6 +307,7 @@ async function signInvokeAuth(unsignedXdr: string): Promise<string> {
  * signs Soroban auth in the browser.
  */
 export async function signXdr(unsignedXdr: string, walletAddress: string): Promise<string> {
+  if (testAdapter) return testAdapter.signXdr(unsignedXdr, walletAddress);
   let session = getSession();
   if (!session) {
     throw new ApiError({ code: "UNAUTHORIZED", message: "Your session ended. Sign in again to continue." }, 401);
@@ -342,6 +365,7 @@ async function requestMoneyAssertion(session: Session): Promise<string> {
  * again.
  */
 export async function assertMoneyAction(session: Session): Promise<string> {
+  if (testAdapter) return testAdapter.assertMoneyAction(session);
   try {
     return await requestMoneyAssertion(session);
   } catch (error) {

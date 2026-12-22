@@ -20,6 +20,7 @@ const EVENT_LABEL: Record<EscrowEvent["type"], string> = {
 
 
 export function EventsPage() {
+  const [signInError, setSignInError] = useState<string | undefined>(undefined);
   const [session, setSession] = useState<Session | undefined>(() => {
     try {
       return getSession();
@@ -61,7 +62,7 @@ export function EventsPage() {
             <p>Your session ended. Sign in again to continue.</p>
           </div>
         )}
-        <SignInPanel onSignedIn={handleSignedIn} onRateLimited={(waitMs) => setError(`Too many failed sign-in attempts. Please wait ${Math.ceil(waitMs / 1000)} second${Math.ceil(waitMs / 1000) !== 1 ? "s" : ""} before trying again.`)} />
+        <SignInPanel onSignedIn={handleSignedIn} onRateLimited={(waitMs) => setSignInError(`Too many failed sign-in attempts. Please wait ${Math.ceil(waitMs / 1000)} second${Math.ceil(waitMs / 1000) !== 1 ? "s" : ""} before trying again.`)} />
       </div>
     );
   }

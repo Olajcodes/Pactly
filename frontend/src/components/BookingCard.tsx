@@ -1,4 +1,6 @@
 import { useState } from "react";
+import { createTranslator, getActiveLocale, type Locale } from "../i18n/catalogue";
+import { useI18n } from "../i18n/I18nProvider";
 import { Link } from "react-router";
 
 import { BookingActions } from "./BookingActions";
@@ -29,8 +31,6 @@ export interface BookingCardProps {
   slotStartsAt: number | null;
   /** UTC epoch seconds -- dispute opening deadline calculated by the server. */
   disputeDeadline: number | null;
-  /** UTC epoch seconds from the booking payload. */
-  serverTime: number;
   deposit: Money;
   balance: Money;
   escrowState: "locked" | "released" | "refunded" | null;
@@ -43,7 +43,7 @@ export interface BookingCardProps {
   cancelDeadline: number;
   /** UTC epoch seconds from the booking payload -- keeps the free-cancel
    * countdown and the cancel action aligned with the server's clock. */
-  serverTime?: number;
+  serverTime: number;
   /** UTC epoch seconds -- when the provider marked the client as arrived. */
   arrivedAt?: number | null;
   /** `"shop-closed-date"` when the shop closed this date and released this
@@ -98,15 +98,22 @@ export interface BookingCardProps {
   receivingAddress?: string | null;
 }
 
-/** The balance row's own three-state wording (Epic 3 context: "Balance
- * 1,400.00 TRY · due before the session", three states) -- exported so
- * `BookingsPage.tsx`'s desktop table can render the identical wording in a
- * `<td>` instead of a card, without a second copy of this map. */
-export const BALANCE_STATE_LABEL: Record<BalanceState, string> = {
-  unpaid: "due before the session",
-  paid_platform: "paid through Pactly",
-  paid_cash: "paid in person",
+/** The balance row's own three-state wording (Epic 3 context), read from
+ * the message catalogue so both the card and the panel table share one
+ * localized copy. */
+const BALANCE_STATE_KEYS: Record<BalanceState, "balance.unpaid" | "balance.paidPlatform" | "balance.paidCash"> = {
+  unpaid: "balance.unpaid",
+  paid_platform: "balance.paidPlatform",
+  paid_cash: "balance.paidCash",
 };
+
+export function getBalanceStateLabel(
+  state: BalanceState,
+  t: (key: "balance.unpaid" | "balance.paidPlatform" | "balance.paidCash") => string = createTranslator(getActiveLocale()),
+  _locale?: Locale,
+): string {
+  return t(BALANCE_STATE_KEYS[state]);
+}
 
 /**
  * One booking's card (mobile-first "My bookings", and the panel's
@@ -124,7 +131,6 @@ export function BookingCard({
   id,
   slotStartsAt,
   disputeDeadline,
-  serverTime,
   deposit,
   balance,
   escrowState,
@@ -153,6 +159,7 @@ export function BookingCard({
   onToggleSilence,
   receivingAddress,
 }: BookingCardProps) {
+  const { t, locale } = useI18n();
   const declined = declinedAt != null;
   const [oneOffEmail, setOneOffEmail] = useState("");
   const releaseMailto =
@@ -164,6 +171,7 @@ export function BookingCard({
           shopName: shopName ?? "",
           slotStartsAt,
           proofUrl: bookingProofUrl(id),
+          locale,
         })
       : undefined;
 
@@ -178,37 +186,37 @@ export function BookingCard({
       </header>
 
       <p className="booking-card__appointment">
-        {slotStartsAt !== null ? `${formatSlotDay(slotStartsAt)} · ${formatSlotTime(slotStartsAt)}` : "No appointment time on record"}
+        {slotStartsAt !== null ? `${formatSlotDay(slotStartsAt)} · ${formatSlotTime(slotStartsAt)}` : t("common.noAppointmentTime")}
       </p>
 
       {holdReleasedReason === "shop-closed-date" && (
         <p className="booking-card__notice" role="status">
-          The shop closed this date. No deposit was taken.
+          {t("card.shopClosedDate")}
         </p>
       )}
 
       {(noFurtherReminder || declined) && (
         <p className="booking-card__notice" role="status">
-          No further reminder will be sent.
+          {t("card.noFurtherReminder")}
         </p>
       )}
 
       <dl className="booking-card__amounts">
         <div className="booking-card__amount-row">
-          <dt>Deposit</dt>
+          <dt>{t("card.deposit")}</dt>
           <dd className="tabular-nums">
             <TryAmount amount={deposit.amount} />
           </dd>
         </div>
         <div className="booking-card__amount-row">
-          <dt>Balance</dt>
+          <dt>{t("card.balance")}</dt>
           <dd className="tabular-nums">
-            <TryAmount amount={balance.amount} /> · {BALANCE_STATE_LABEL[balanceState]}
+            <TryAmount amount={balance.amount} /> · {getBalanceStateLabel(balanceState, t)}
           </dd>
         </div>
         {anchorTransactionId && (
           <div className="booking-card__amount-row">
-            <dt>Bank transfer reference</dt>
+            <dt>{t("card.bankTransferRef")}</dt>
             <dd className="tabular-nums" style={{ overflowWrap: "anywhere", userSelect: "all" }}>
               {anchorTransactionId}
             </dd>
@@ -222,7 +230,7 @@ export function BookingCard({
        * payment needs this link to keep showing in. */}
       {balanceState === "paid_platform" && balancePaymentTxHash && (
         <a className="booking-card__explorer-link" href={stellarExplorerTransactionUrl(balancePaymentTxHash)} target="_blank" rel="noreferrer">
-          View payment record
+          {t("common.viewPaymentRecord")}
         </a>
       )}
 
@@ -230,26 +238,26 @@ export function BookingCard({
 
       {continueHref && (
         <Link to={continueHref} className="button-primary" style={{ textDecoration: "none", display: "inline-flex", marginTop: "var(--space-3)" }}>
-          Continue booking
+          {t("card.continueBooking")}
         </Link>
       )}
 
       {contractId && (
         <a className="booking-card__explorer-link" href={stellarExplorerContractUrl(contractId)} target="_blank" rel="noreferrer">
-          View escrow record
+          {t("common.viewEscrowRecord")}
         </a>
       )}
 
       {contractId && (
         <a className="booking-card__explorer-link" href={trustlessWorkViewerUrl(contractId)} target="_blank" rel="noreferrer">
-          View in Escrow Viewer
+          {t("common.viewEscrowViewer")}
         </a>
       )}
 
       {viewer === "client" && review ? (
         <div className="booking-card__review">
-          <p className="booking-card__review-heading">Your review</p>
-          <p className="booking-card__review-rating">{review.rating} out of 5</p>
+          <p className="booking-card__review-heading">{t("card.yourReview")}</p>
+          <p className="booking-card__review-rating">{t("card.ratingOutOfFive", { rating: review.rating })}</p>
           {review.comment && <p className="booking-card__review-comment">{review.comment}</p>}
         </div>
       ) : null}
@@ -271,6 +279,7 @@ export function BookingCard({
         disputeDeadline={disputeDeadline}
         cancelDeadline={cancelDeadline}
         serverTime={serverTime}
+        arrivedAt={arrivedAt ?? null}
         session={session}
         receivingAddress={receivingAddress}
         onActionSubmitted={onActionSubmitted}
@@ -288,17 +297,17 @@ export function BookingCard({
           onClick={onToggleSilence}
           style={{ marginTop: "var(--space-2)", fontSize: "0.875rem" }}
         >
-          {clientReminderSilenced ? "Resume reminder" : "Silence reminder"}
+          {clientReminderSilenced ? t("card.resumeReminder") : t("card.silenceReminder")}
         </button>
       )}
 
       {viewer === "provider" && escrowState === "released" && (
         <div style={{ marginTop: "var(--space-3)" }}>
           <label style={{ display: "block", fontSize: "0.875rem", marginBottom: "var(--space-1)" }}>
-            Recipient email for note:
+            {t("card.recipientEmail")}
             <input
               type="email"
-              placeholder={clientEmail || "Recipient email"}
+              placeholder={clientEmail || t("card.emailRecipientPlaceholder")}
               value={oneOffEmail}
               onChange={(e) => setOneOffEmail(e.target.value)}
               className="input-text"
@@ -307,7 +316,7 @@ export function BookingCard({
           </label>
           {releaseMailto && (
             <a className="button-ghost" href={releaseMailto} style={{ marginTop: "var(--space-2)", textDecoration: "none", display: "inline-flex" }}>
-              Email the client
+              {t("card.emailClient")}
             </a>
           )}
         </div>

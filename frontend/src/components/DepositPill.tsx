@@ -1,4 +1,5 @@
 import { TryAmount } from "./TryAmount";
+import { useI18n } from "../i18n/I18nProvider";
 
 export interface DepositPillProps {
   /** Integer string, USDC smallest units (AD-7) -- shown in TRY. */
@@ -21,13 +22,13 @@ export interface DepositPillProps {
   variant?: "pill" | "row";
 }
 
-function rateCaption(depositRateBps: number | undefined): string | undefined {
+function rateCaption(depositRateBps: number | undefined, t: (key: "deposit.rateOfPrice", params: { percent: string }) => string): string | undefined {
   if (depositRateBps === undefined || !Number.isFinite(depositRateBps)) {
     return undefined;
   }
   const percent = depositRateBps / 100;
   const label = Number.isInteger(percent) ? String(percent) : percent.toFixed(2);
-  return `${label}% of price`;
+  return t("deposit.rateOfPrice", { percent: label });
 }
 
 /** DESIGN.md's `pill-deposit` -- amount and free-cancellation window
@@ -39,12 +40,13 @@ export function DepositPill({
   freeCancellationEnded,
   variant = "pill",
 }: DepositPillProps) {
+  const { t } = useI18n();
   const windowLabel = freeCancellationEnded
-    ? "free-cancellation window has passed"
+    ? t("deposit.freeWindowPassed")
     : cancellationWindowHours === 0
-      ? "no free cancellation"
-      : `full refund up to ${cancellationWindowHours}h before`;
-  const rateLabel = rateCaption(depositRateBps);
+      ? t("deposit.noFreeCancellation")
+      : t("deposit.fullRefundBefore", { hours: cancellationWindowHours });
+  const rateLabel = rateCaption(depositRateBps, t);
   const caption = rateLabel ? `${rateLabel} · ${windowLabel}` : windowLabel;
 
   if (variant === "row") {
@@ -53,7 +55,7 @@ export function DepositPill({
         <b className="deposit-row__amount">
           <TryAmount amount={amount} />
         </b>{" "}
-        deposit
+        {t("deposit.word")}
         <span className="deposit-row__caption"> · {caption}</span>
       </p>
     );
@@ -64,7 +66,7 @@ export function DepositPill({
       <b className="deposit-pill__amount">
         <TryAmount amount={amount} />
       </b>{" "}
-      deposit
+      {t("deposit.word")}
       <span className="deposit-pill__caption">{caption}</span>
     </p>
   );

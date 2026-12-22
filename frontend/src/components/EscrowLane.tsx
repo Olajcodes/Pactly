@@ -74,16 +74,16 @@ export function EscrowLane({
       <div className="escrow-lane__amount tabular-nums">
         <TryAmount amount={depositAmount} />
       </div>
-      <p className="escrow-lane__state" aria-live="polite">
+      <p className="escrow-lane__state">
         {stateLabel}
       </p>
       {stateDetail && (
-        <p className="escrow-lane__state-detail" aria-live="polite">
+        <p className="escrow-lane__state-detail">
           {stateDetail}
         </p>
       )}
       {holdCountdownLabel && (
-        <p className="escrow-lane__countdown tabular-nums" aria-live="polite">
+        <p className="escrow-lane__countdown tabular-nums">
           Slot held for {holdCountdownLabel}
         </p>
       )}

@@ -36,6 +36,8 @@ import { ProviderHeader } from "../../components/ProviderHeader";
 import { Seal } from "../../components/Seal";
 import { TryAmount, useFormatTry } from "../../components/TryAmount";
 import { WalletAddressConfirm } from "../../components/WalletAddressConfirm";
+import { useAnnouncer } from "../../components/Announcer";
+import { useI18n } from "../../i18n/I18nProvider";
 import { ESCROW_UNAVAILABLE_CODE } from "../../lib/escrowConfirmation";
 import { formatFiatAmount, formatMoney } from "../../lib/money";
 import { providerPhotoSrc } from "../../lib/providerPhotos";
@@ -125,7 +127,12 @@ export function BookingPage() {
 
   const { data: profile, isLoading: profileLoading, error: profileError } = usePublicProviderProfile(providerId);
 
+  const { t } = useI18n();
+  const { announce } = useAnnouncer();
   const [session, setSession] = useState<Session | undefined>(() => getSession());
+  const stepHeadingRef = useRef<HTMLHeadingElement | null>(null);
+  const previousHoldRef = useRef(false);
+  const previousPhaseRef = useRef<string>("idle");
   const [connecting, setConnecting] = useState(false);
   const [holdError, setHoldError] = useState<{ message: string; sameDaySlots?: number[] } | undefined>();
   const [hold, setHold] = useState<HoldSlotResponse | undefined>();
@@ -151,9 +158,6 @@ export function BookingPage() {
   // 2026-09 pivot: the anchor bank transfer is the only way to pay the
   // deposit -- there is no payment-method choice any more, so the local
   // transfer state below is always the live path once a hold exists.
-  // Issue #145: intake answers for this booking
-  const [intakeAnswers, setIntakeAnswers] = useState<Record<string, string>>({});
-  const [intakeLoading, setIntakeLoading] = useState(false);
   const [localDeposit, setLocalDeposit] = useState<LocalDepositView | undefined>();
   const [clientEmail, setClientEmail] = useState("");
   const [localBusy, setLocalBusy] = useState(false);
@@ -173,16 +177,14 @@ export function BookingPage() {
   // actually outstanding.
   const [bookingFacts, setBookingFacts] = useState<BookingView | undefined>();
 
-  /** Optional contact email stored on the booking so the shop can open a
-   * mailto draft after release — Pactly never sends mail itself. */
-  const [clientEmail, setClientEmail] = useState("");
-
   // The local-currency figure this screen is showing comes from a SEP-38
   // quote. Remember *when we fetched it* so a tab left open cannot keep
   // presenting an amount the anchor would no longer honour.
   const [depositQuote, setDepositQuote] = useState<DisplayedQuote | undefined>();
   const [quoteBusy, setQuoteBusy] = useState(false);
   const [quoteError, setQuoteError] = useState<string | undefined>();
+  const [disputeNote, setDisputeNote] = useState("");
+  const disputeNoteLength = disputeNote.length;
   const flowFatalErrorRef = useRef<HTMLParagraphElement | null>(null);
   const quoteErrorRef = useRef<HTMLParagraphElement | null>(null);
 
@@ -209,8 +211,50 @@ export function BookingPage() {
     if (flowFatalError) flowFatalErrorRef.current?.focus();
   }, [flowFatalError]);
   useEffect(() => {
-    if (quoteError) quoteErrorRef.current?.focus();
-  }, [quoteError]);
+    if (quoteError) {
+      quoteErrorRef.current?.focus();
+      if (quoteError) announce(quoteError, "assertive");
+    }
+  }, [quoteError, announce]);
+
+  useEffect(() => {
+    const hasHold = Boolean(hold);
+    if (hasHold && !previousHoldRef.current) {
+      announce("Slot held. Next step, pay the deposit by bank transfer.");
+      stepHeadingRef.current?.focus();
+    }
+    previousHoldRef.current = hasHold;
+  }, [hold, announce]);
+
+  useEffect(() => {
+    if (previousPhaseRef.current === phase) return;
+    previousPhaseRef.current = phase;
+    if (phase !== "idle") {
+      announce(escrowStateLabel(phase));
+    }
+    if (phase === "confirming-escrow" || phase === "deployed" || phase === "locked") {
+      stepHeadingRef.current?.focus();
+    }
+  }, [phase, announce]);
+
+  useEffect(() => {
+    if (flowNotice) announce(flowNotice);
+  }, [flowNotice, announce]);
+  useEffect(() => {
+    if (flowFatalError) announce(flowFatalError, "assertive");
+  }, [flowFatalError, announce]);
+  useEffect(() => {
+    if (localNotice) announce(localNotice);
+  }, [localNotice, announce]);
+  useEffect(() => {
+    if (holdError) announce(holdError.message, "assertive");
+  }, [holdError, announce]);
+  useEffect(() => {
+    if (holdEndedWhileIdle) announce("Your hold ended. Hold this slot again.", "assertive");
+  }, [holdEndedWhileIdle, announce]);
+  useEffect(() => {
+    if (holdCancelled) announce("Hold cancelled. The slot is free again.");
+  }, [holdCancelled, announce]);
 
   const isLocked = phase === "locked";
   // Polled from the moment a hold exists, not only once the lock flow is
@@ -557,10 +601,10 @@ export function BookingPage() {
           });
           return;
         }
-        setHoldError({ message: error.message || "Connection dropped. Your deposit is untouched." });
+        setHoldError({ message: error.message || t("common.connectionDropped") });
         return;
       }
-      setHoldError({ message: "Connection dropped. Your deposit is untouched." });
+      setHoldError({ message: t("common.connectionDropped") });
     }
   }
 
@@ -592,7 +636,7 @@ export function BookingPage() {
         return;
       }
       setHoldError({
-        message: error instanceof ApiError && error.message ? error.message : "Connection dropped. Your deposit is untouched.",
+        message: error instanceof ApiError && error.message ? error.message : t("common.connectionDropped"),
       });
     } finally {
       setCancellingHold(false);
@@ -619,9 +663,9 @@ export function BookingPage() {
         }
         return { fatal: true, message: error.message || "The anchor transfer did not credit enough." };
       }
-      return { fatal: true, message: error.message || "Connection dropped. Your deposit is untouched." };
+      return { fatal: true, message: error.message || t("common.connectionDropped") };
     }
-    return { fatal: true, message: "Connection dropped. Your deposit is untouched." };
+    return { fatal: true, message: t("common.connectionDropped") };
   }
 
   function handleFlowError(error: unknown): void {
@@ -771,7 +815,7 @@ export function BookingPage() {
           setFlowFatalError(
             error instanceof ApiError && error.message
               ? error.message
-              : "Connection dropped. Your deposit is untouched.",
+              : t("common.connectionDropped"),
           );
           return;
         }
@@ -862,7 +906,7 @@ export function BookingPage() {
           }
           setPendingSignature(undefined);
           setPhase("deploy-failed");
-          setFlowFatalError("Connection dropped. Your deposit is untouched.");
+          setFlowFatalError(t("common.connectionDropped"));
           return;
         }
         engineRef.current.deploySubmittedAtMs = Date.now();
@@ -1099,6 +1143,55 @@ export function BookingPage() {
   const insideFreeWindow = booking.data !== undefined && Math.floor(Date.now() / 1000) < booking.data.cancelDeadline;
   const rescheduleOptions = profile?.slots.filter((startsAt) => startsAt !== slotStartsAt).slice(0, 6) ?? [];
 
+/** Issue #133: set the browser title to include the shop name and booking status */
+useEffect(() => {
+
+  let statusWord = "";
+  switch (phase) {
+    case "idle":
+      statusWord = "Hold the slot";
+      break;
+    case "building-deploy":
+      statusWord = "Building deploy";
+      break;
+    case "confirming-escrow":
+      statusWord = "Awaiting confirmation";
+      break;
+    case "awaiting-deploy-signature":
+      statusWord = "Create your escrow";
+      break;
+    case "submitting-deploy":
+      statusWord = "Deploying";
+      break;
+    case "deploy-failed":
+      statusWord = "Deploy failed";
+      break;
+    case "deployed":
+      statusWord = "Deployed";
+      break;
+    case "building-fund":
+      statusWord = "Building fund";
+      break;
+    case "awaiting-fund-signature":
+      statusWord = "Lock your deposit";
+      break;
+    case "submitting-fund":
+      statusWord = "Funding";
+      break;
+    case "reconciling":
+      statusWord = "Reconciling";
+      break;
+    default:
+      statusWord = "Pactly";
+  }
+  const shopName = hold?.provider.displayName ?? profile?.displayName ?? "Pactly";
+  if (hold) {
+    document.title = `${shopName} - ${statusWord}`;
+  } else {
+    document.title = "Pactly";
+  }
+  }, [hold, phase, profile]);
+
   if (!providerId || slotStartsAt === undefined) {
     return (
       <div className="page">
@@ -1158,12 +1251,15 @@ export function BookingPage() {
   const actionLabel = phase === "deployed" ? "Continue funding" : undefined;
   const depositFacts = booking.data ?? bookingFacts;
 
+
+
+
   return (
     <div className="page booking-page">
       {lockWalletConfirm && (
         <WalletAddressConfirm
           address={lockWalletConfirm.address}
-          confirmLabel={lockWalletConfirm.kind === "retry" ? "Confirm and continue signing" : "Confirm and lock"}
+          confirmLabel={lockWalletConfirm.kind === "retry" ? t("wallet.confirmAndContinueSigning") : t("wallet.confirmAndLock")}
           busy={busy}
           onConfirm={confirmLockWallet}
           onCancel={() => setLockWalletConfirm(undefined)}
@@ -1202,7 +1298,7 @@ export function BookingPage() {
               </div>
             )}
             {quoteError && (
-              <p ref={quoteErrorRef} className="banner banner--alert" role="alert" tabIndex={-1} style={{ marginTop: "var(--space-3)" }}>
+              <p ref={quoteErrorRef} className="banner banner--alert" data-notice="alert" tabIndex={-1} style={{ marginTop: "var(--space-3)" }}>
                 {quoteError}
               </p>
             )}
@@ -1220,8 +1316,9 @@ export function BookingPage() {
             </div>
             {hold && !isLocked && (
               <div className="booking-summary__row">
-                <span>Dispute note</span>
+                <label htmlFor="booking-dispute-note">Dispute note</label>
                 <textarea
+                  id="booking-dispute-note"
                   className="textarea"
                   placeholder="Add a note about this dispute (max 500 chars, spaces trimmed)"
                   value={disputeNote}
@@ -1254,13 +1351,13 @@ export function BookingPage() {
           </div>
 
           {needsSignIn && (
-            <div className="banner banner--alert" role="alert">
+            <div className="banner banner--alert" data-notice="alert">
               <p>Your session ended. Sign in again to continue.</p>
             </div>
           )}
 
           {holdError && (
-            <div className="banner banner--alert" role="alert">
+            <div className="banner banner--alert" data-notice="alert">
               <p>{holdError.message}</p>
               {holdError.message.includes("My bookings") && (
                 <p style={{ marginTop: "var(--space-3)" }}>
@@ -1281,7 +1378,7 @@ export function BookingPage() {
 
           {!hold && (
             <div className="booking-pay">
-              <p className="booking-step">Step 1 · Hold the slot</p>
+              <h2 className="booking-step">Step 1 · Hold the slot</h2>
               {holdEndedWhileIdle && (
                 <div className="banner" role="status">
                   <p>Your hold ended. Hold this slot again.</p>
@@ -1303,41 +1400,6 @@ export function BookingPage() {
                   onChange={(event) => setClientEmail(event.target.value)}
                 />
               </div>
-              <div className="field" style={{ marginTop: "var(--space-4)" }}>
-                <label htmlFor="booking-client-email">Client email (optional)</label>
-                <input
-                  id="booking-client-email"
-                  type="email"
-                  autoComplete="email"
-                  placeholder="you@example.com"
-                  value={clientEmail}
-                  onChange={(event) => setClientEmail(event.target.value)}
-                />
-              </div>
-              <div className="field" style={{ marginTop: "var(--space-4)" }}>
-                <label htmlFor="booking-intake-questions">Intake questions</label>
-                {profile.intakeQuestions && profile.intakeQuestions.length > 0 ? (
-                  <div>
-                    {profile.intakeQuestions.map((question, i) => (
-                      <div key={question.id} style={{ marginBottom: "var(--space-2)", display: "flex", alignItems: "center" }}>
-                        <span style={{ width: "120px" }}>{question.text}</span>
-                        <input
-                          type="text"
-                          value={intakeAnswers[question.id] || ""}
-                          onChange={(event) => setIntakeAnswers({...intakeAnswers, [question.id]: event.target.value})}
-                          disabled={question.isRequired}
-                          style={{ marginLeft: "var(--space-2)", flex: 1 }}
-                        />
-                        {question.isRequired && !intakeAnswers[question.id] && (
-                          <span style={{ color: "var(--error)", fontSize: "var(--text-12)" }}>* Required</span>
-                        )}
-                      </div>
-                    ))}
-                  </div>
-                ) : (
-                  <p>No intake questions for this provider.</p>
-                )}
-              </div>
               <button type="button" className="button-primary" onClick={ensureSessionAndHold} disabled={connecting || holdMutation.isPending} aria-label={session ? "Hold this slot" : "Sign in and hold this slot"}>
                 {connecting ? "Signing you in…" : holdMutation.isPending ? "Holding your slot…" : session ? "Hold this slot" : "Sign in and hold this slot"}
               </button>
@@ -1346,8 +1408,8 @@ export function BookingPage() {
 
           {hold && !isLocked && (
             <div className="booking-pay">
-              <p className="booking-step">Step 1 · Slot held{holdSecondsLeft !== undefined ? ` · ${formatCountdown(holdSecondsLeft)} left` : ""}</p>
-              <p className="booking-step">Step 2 · Pay the deposit by bank transfer</p>
+              <h2 ref={stepHeadingRef} tabIndex={-1} className="booking-step">Step 1 · Slot held{holdSecondsLeft !== undefined ? ` · ${formatCountdown(holdSecondsLeft)} left` : ""}</h2>
+              <h2 className="booking-step">Step 2 · Pay the deposit by bank transfer</h2>
               <p className="local-deposit__how">
                 Send the deposit in {currencyUnavailable ? "your anchor currency" : anchorCurrency} to the bank details below. Trustless Work holds it in escrow — not Pactly, not the provider.
               </p>
@@ -1375,7 +1437,7 @@ export function BookingPage() {
                 )}
                 {localReceived && (
                   <>
-                    <p className="booking-step">Step 3 · Lock the deposit</p>
+                    <h2 className="booking-step">Step 3 · Lock the deposit</h2>
                     {phase === "deploy-failed" ? (
                       <button type="button" className="button-primary" onClick={tryAgainAfterFailedDeploy} aria-label="Try again">
                         Try again
@@ -1396,7 +1458,7 @@ export function BookingPage() {
                   </>
                 )}
                 {localNotice && (
-                  <p className="escrow-lane__notice" aria-live="polite">
+                  <p className="escrow-lane__notice" data-notice="status">
                     {localNotice}
                   </p>
                 )}
@@ -1442,7 +1504,7 @@ export function BookingPage() {
                 {chainRefreshBusy ? "Checking chain…" : "Refresh status"}
               </button>
               {chainRefreshError && (
-                <p className="escrow-lane__notice--alert" role="alert">
+                <p className="escrow-lane__notice--alert" data-notice="alert">
                   {chainRefreshError}
                 </p>
               )}
@@ -1473,18 +1535,18 @@ export function BookingPage() {
                 />
               )}
               {phase === "reconciling-slow" && (
-                <p className="escrow-lane__notice" aria-live="polite">
+                <p className="escrow-lane__notice" data-notice="status">
                   This is taking longer than usual. Your deposit is safe; check My bookings shortly.
                 </p>
               )}
               {flowNotice && (
-                <p className="escrow-lane__notice" aria-live="polite">
+                <p className="escrow-lane__notice" data-notice="status">
                   {flowNotice}
                 </p>
               )}
               {escrowUnavailable && <EscrowConfirmation unavailableMessage={flowFatalError} />}
               {flowFatalError && !escrowUnavailable && (
-                <p ref={flowFatalErrorRef} className="escrow-lane__notice escrow-lane__notice--alert" role="alert" tabIndex={-1}>
+                <p ref={flowFatalErrorRef} className="escrow-lane__notice escrow-lane__notice--alert" data-notice="alert" tabIndex={-1}>
                   {flowFatalError}
                 </p>
               )}
@@ -1517,12 +1579,12 @@ export function BookingPage() {
                 </div>
               )}
               {rescheduleNotice && (
-                <p className="escrow-lane__notice" role="status">
+                <p className="escrow-lane__notice" data-notice="status">
                   {rescheduleNotice}
                 </p>
               )}
               {rescheduleError && (
-                <p className="escrow-lane__notice escrow-lane__notice--alert" role="alert">
+                <p className="escrow-lane__notice escrow-lane__notice--alert" data-notice="alert">
                   {rescheduleError}
                 </p>
               )}
@@ -1610,51 +1672,3 @@ function escrowStateLabel(phase: DisplayPhase): string {
 function escrowStateDetail(phase: DisplayPhase): string | undefined {
   return phase === "deployed" ? "Your deposit is not in it yet." : undefined;
 }
-
-/** Issue #133: set the browser title to include the shop name and booking status */
-useEffect(() => {
-  const shopName = hold?.provider.displayName ?? profile.displayName ?? "Pactly";
-  let statusWord = "";
-  switch (phase) {
-    case "idle":
-      statusWord = "Hold the slot";
-      break;
-    case "building-deploy":
-      statusWord = "Building deploy";
-      break;
-    case "confirming-escrow":
-      statusWord = "Awaiting confirmation";
-      break;
-    case "awaiting-deploy-signature":
-      statusWord = "Create your escrow";
-      break;
-    case "submitting-deploy":
-      statusWord = "Deploying";
-      break;
-    case "deploy-failed":
-      statusWord = "Deploy failed";
-      break;
-    case "deployed":
-      statusWord = "Deployed";
-      break;
-    case "building-fund":
-      statusWord = "Building fund";
-      break;
-    case "awaiting-fund-signature":
-      statusWord = "Lock your deposit";
-      break;
-    case "submitting-fund":
-      statusWord = "Funding";
-      break;
-    case "reconciling":
-      statusWord = "Reconciling";
-      break;
-    default:
-      statusWord = "Pactly";
-  }
-  if (hold) {
-    document.title = `${shopName} - ${statusWord}`;
-  } else {
-    document.title = "Pactly";
-  }
-}, [hold, phase, shopName]);

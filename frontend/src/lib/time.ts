@@ -1,48 +1,48 @@
 /**
- * Local slot/day labels -- slots are UTC epoch seconds end to end (the
- * spec's own "Always" rule); this is the one place they become the
- * viewer's local wall-clock time, with an explicit day label
- * (EXPERIENCE.md: `Sep 18, 2026 · 2:00 PM`).
+ * Slot/day label helpers. All formatting goes through `i18n/format.ts`
+ * (issue #274) so dates, times and the "Today" label follow the active
+ * language while still honouring the shop's timezone where known.
  */
+import { getActiveLocale, translate, type Locale } from "../i18n/catalogue";
+import { createFormatters } from "../i18n/format";
 
-const TIME_FORMAT: Intl.DateTimeFormatOptions = { hour: "numeric", minute: "2-digit" };
-const DAY_FORMAT: Intl.DateTimeFormatOptions = { weekday: "short", month: "short", day: "numeric" };
-
-export function formatSlotTime(startsAt: number, timeZone?: string): string {
-  return new Date(startsAt * 1000).toLocaleTimeString(undefined, timeZone ? { ...TIME_FORMAT, timeZone } : TIME_FORMAT);
+export function formatSlotTime(startsAt: number, timeZone?: string, locale: Locale = getActiveLocale()): string {
+  return createFormatters(locale).time(startsAt, timeZone);
 }
 
-export function formatSlotDay(startsAt: number, timeZone?: string): string {
-  return new Date(startsAt * 1000).toLocaleDateString(undefined, timeZone ? { ...DAY_FORMAT, timeZone } : DAY_FORMAT);
+export function formatSlotDay(startsAt: number, timeZone?: string, locale: Locale = getActiveLocale()): string {
+  return createFormatters(locale).date(startsAt, timeZone);
 }
 
 /** Issue #64: the shop's own weekday and time for one stored instant --
  * `Mon 15:00` -- regardless of what zone the viewer's browser is in. */
-export function formatSlotWeekdayTime(startsAt: number, timeZone: string): string {
-  const weekday = new Date(startsAt * 1000).toLocaleDateString("en-US", { weekday: "short", timeZone });
-  return `${weekday} ${formatSlotTime(startsAt, timeZone)}`;
+export function formatSlotWeekdayTime(startsAt: number, timeZone: string, locale: Locale = getActiveLocale()): string {
+  return createFormatters(locale).time(startsAt, timeZone, { weekday: true });
 }
 
 /** Weekday, time and the shop's timezone name together -- every slot on the
  * profile and booking pages carries this while a shop's zone is known. */
-export function formatSlotWithZone(startsAt: number, timeZone: string): string {
-  return `${formatSlotWeekdayTime(startsAt, timeZone)} (${timeZone})`;
+export function formatSlotWithZone(startsAt: number, timeZone: string, locale: Locale = getActiveLocale()): string {
+  return `${formatSlotWeekdayTime(startsAt, timeZone, locale)} (${timeZone})`;
 }
 
-/**
- * The short day label a slot chip carries when it has no day heading
- * above it (Discover v2's own card slots: "Today 17:30", "Sat 11:00") --
- * "Today" for the viewer's own local calendar day, otherwise a short
- * weekday name. Distinct from {@link formatSlotDay}'s longer heading form
- * (`Fri, Oct 3`), which already tells same-hour slots on different days
- * apart on its own.
- */
-export function formatSlotDayShort(startsAt: number): string {
+/** Short day label for a slot chip with no day heading above it:
+ * "Today 17:30", "Sat 11:00" -- localised through the catalogue. */
+export function formatSlotDayShort(startsAt: number, locale: Locale = getActiveLocale()): string {
   const date = new Date(startsAt * 1000);
   const now = new Date();
   const isToday =
     date.getFullYear() === now.getFullYear() && date.getMonth() === now.getMonth() && date.getDate() === now.getDate();
-  return isToday ? "Today" : date.toLocaleDateString(undefined, { weekday: "short" });
+  return isToday ? translate(locale, "slot.today") : weekdayShort(startsAt, locale);
+}
+
+function formattersFor(locale: Locale) {
+  return createFormatters(locale);
+}
+
+/** Weekday short name only, in the active language. */
+function weekdayShort(startsAt: number, locale: Locale): string {
+  return new Date(startsAt * 1000).toLocaleDateString(locale, { weekday: "short" });
 }
 
 export interface SlotDayGroup {
@@ -53,11 +53,11 @@ export interface SlotDayGroup {
 
 /** Groups already-ascending slots by the viewer's local calendar day,
  * preserving ascending order within and across groups. */
-export function groupSlotsByDay(slots: number[], timeZone?: string): SlotDayGroup[] {
+export function groupSlotsByDay(slots: number[], timeZone?: string, locale: Locale = getActiveLocale()): SlotDayGroup[] {
   const groups: SlotDayGroup[] = [];
   for (const slot of slots) {
     const date = new Date(slot * 1000);
-    const dayLabel = date.toLocaleDateString(undefined, DAY_FORMAT);
+    const dayLabel = formattersFor(locale).date(slot, timeZone);
     const dateISO = date.toISOString().slice(0, 10);
     const currentGroup = groups[groups.length - 1];
     if (currentGroup && currentGroup.dayLabel === dayLabel) {
@@ -68,3 +68,5 @@ export function groupSlotsByDay(slots: number[], timeZone?: string): SlotDayGrou
   }
   return groups;
 }
+
+export { weekdayShort };
