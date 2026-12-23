@@ -277,6 +277,7 @@ export function BookingCard({
         balanceState={balanceState}
         slotStartsAt={slotStartsAt}
         disputeDeadline={disputeDeadline}
+        arrivedAt={arrivedAt ?? null}
         cancelDeadline={cancelDeadline}
         serverTime={serverTime}
         arrivedAt={arrivedAt ?? null}

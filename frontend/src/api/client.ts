@@ -9,7 +9,15 @@
  * carry an idempotency key reused on every retry, identical in-flight POSTs
  * are collapsed into one, 429 waits for `Retry-After` before one retry, and
  * an offline browser queues GETs until the connection returns.
+ *
+ * Only the money actions the backend deduplicates (issue #229) carry an
+ * idempotency key, so only they are retried after an unknown outcome; the
+ * key survives a failure whose outcome is unknown, so the user's own retry
+ * of the same action reuses it. A `session_expired` answer renews the
+ * Pactly session once and resends (issue #237).
  */
+
+import { renewSession, tokenForRequest } from "../lib/pactlySession";
 
 export interface ApiErrorEnvelope {
   code: string;
@@ -55,6 +63,8 @@ export class ApiError extends Error {
 
 export const DEFAULT_TIMEOUT_MS = 15_000;
 const DEFAULT_GET_RETRIES = 2;
+/** Internal resends after an unknown outcome. Only for requests with an
+ * idempotency key: the backend answers a repeat with the first result. */
 const DEFAULT_UNKNOWN_OUTCOME_RETRIES = 1;
 const BASE_BACKOFF_MS = 250;
 const RETRYABLE_GET_STATUSES = new Set([502, 503, 504]);
@@ -208,8 +218,9 @@ export interface ApiRequestOptions {
   /** A fresh passkey-confirmation token (`/auth/assertion/verify`) for a
    * money action build route. */
   assertionToken?: string;
-  /** An explicit idempotency key for one user action. Generated once when
-   * omitted and reused for every internal retry. */
+  /** An explicit idempotency key for one money action. Generated once when
+   * omitted and reused for every internal retry and for the user's retry of
+   * the same action after an unknown outcome. */
   idempotencyKey?: string;
   /** Per-request timeout in milliseconds. */
   timeoutMs?: number;
@@ -236,13 +247,48 @@ interface ExecuteInput {
 
 const inFlightStateChanges = new Map<string, Promise<unknown>>();
 
+/** The routes whose backend handler honours `Idempotency-Key` (issue #229). */
+const MONEY_POST_PATH = /^(?:\/bookings\/[^/]+\/(?:reschedule|lock|fund|submit|release|dispute|balance\/(?:pay|submit))|\/me\/provider\/cash-out(?:\/[^/]+\/submit)?|\/admin\/bookings\/[^/]+\/resolve)$/;
+/** One key per pending money action (path + body), kept until it settles. */
+const retryKeys = new Map<string, string>();
+
+/** A failure after which the same action may still be retried under the
+ * same key: the first attempt may have reached the server. */
+function keepsActionKey(error: unknown): boolean {
+  return error instanceof ApiError && (error.failureKind === "unknown-outcome" || error.code === "IDEMPOTENCY_IN_PROGRESS");
+}
+
 async function executeRequest<T>({ method, path, body, token, options }: ExecuteInput): Promise<T> {
+  const action = method === "POST" && MONEY_POST_PATH.test(path) ? `${path}\n${stableBody(body)}` : undefined;
+  const idempotencyKey = action ? (options.idempotencyKey ?? retryKeys.get(action) ?? createIdempotencyKey()) : undefined;
+  if (action && idempotencyKey) retryKeys.set(action, idempotencyKey);
+  // Without a key the backend cannot tell a resend from a second request.
+  const maxUnknownRetries = idempotencyKey ? DEFAULT_UNKNOWN_OUTCOME_RETRIES : 0;
+  if (!action) return sendRequest<T>({ method, path, body, token, options }, undefined, maxUnknownRetries);
+  const clearKey = () => {
+    if (retryKeys.get(action) === idempotencyKey) retryKeys.delete(action);
+  };
+  try {
+    const value = await sendRequest<T>({ method, path, body, token, options }, idempotencyKey, maxUnknownRetries);
+    clearKey();
+    return value;
+  } catch (error) {
+    if (!keepsActionKey(error)) clearKey();
+    throw error;
+  }
+}
+
+async function sendRequest<T>(
+  { method, path, body, token, options }: ExecuteInput,
+  idempotencyKey: string | undefined,
+  maxUnknownRetries: number,
+): Promise<T> {
   const isRead = method === "GET";
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const externalSignal = options.signal;
   const maxGetRetries = options.retries ?? DEFAULT_GET_RETRIES;
-  const maxUnknownRetries = DEFAULT_UNKNOWN_OUTCOME_RETRIES;
-  const idempotencyKey = isRead ? undefined : (options.idempotencyKey ?? createIdempotencyKey());
+  let currentToken = await tokenForRequest(token);
+  let renewed = false;
 
   let getAttempt = 0;
   let unknownRetries = 0;
@@ -278,7 +324,7 @@ async function executeRequest<T>({ method, path, body, token, options }: Execute
 
     const headers: Record<string, string> = {};
     if (body !== undefined) headers["content-type"] = "application/json";
-    if (token) headers.authorization = `Bearer ${token}`;
+    if (currentToken) headers.authorization = `Bearer ${currentToken}`;
     if (options.assertionToken) headers["x-pactly-assertion"] = options.assertionToken;
     if (idempotencyKey) headers["Idempotency-Key"] = idempotencyKey;
 
@@ -362,6 +408,18 @@ async function executeRequest<T>({ method, path, body, token, options }: Execute
         0,
         { failureKind: "unavailable", retryable: true },
       );
+    }
+
+    if (response.status === 401 && currentToken && !renewed && path !== "/auth/renew") {
+      const envelope = (await response.clone().json().catch(() => undefined)) as ApiErrorEnvelope | undefined;
+      if (envelope?.code === "session_expired") {
+        renewed = true;
+        const next = await renewSession(currentToken).catch(() => undefined);
+        if (next) {
+          currentToken = next.token;
+          continue;
+        }
+      }
     }
 
     const retryAfterMs = parseRetryAfterHeader(response.headers.get("retry-after"));
@@ -484,10 +542,11 @@ export async function apiDownload(
   const forwardAbort = (): void => controller.abort();
   options.signal?.addEventListener("abort", forwardAbort, { once: true });
 
+  const currentToken = await tokenForRequest(token);
   let response: Response;
   try {
     response = await fetch(`/api${path}`, {
-      headers: token ? { authorization: `Bearer ${token}` } : undefined,
+      headers: currentToken ? { authorization: `Bearer ${currentToken}` } : undefined,
       signal: controller.signal,
     });
   } catch {

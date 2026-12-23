@@ -14,6 +14,7 @@ import { BookingPage } from "./pages/booking/BookingPage";
 import { ProofPage } from "./pages/proof/ProofPage";
 import { MyBookingsPage } from "./pages/my-bookings/MyBookingsPage";
 import { EventsPage } from "./pages/me-events/EventsPage";
+import { SessionsPage } from "./pages/me-sessions/SessionsPage";
 import { ResolutionsPage } from "./pages/admin/ResolutionsPage";
 import { ApplicationsPage } from "./pages/admin/ApplicationsPage";
 import { ApplyPage } from "./pages/apply/ApplyPage";
@@ -33,6 +34,7 @@ function TopBar() {
         <Link to="/discover">{t("app.discover")}</Link>
         <Link to="/me/bookings">{t("app.myBookings")}</Link>
         <Link to="/me/events">{t("app.myEvents")}</Link>
+        <Link to="/me/sessions">{t("app.devices")}</Link>
         <Link to="/panel/bookings">{t("app.providerPanel")}</Link>
         <Link to="/providers/apply" className="button-ghost">
           {t("app.listYourShop")}
@@ -69,6 +71,7 @@ export function App() {
         <Route path="/proof/:id" element={<ProofPage />} />
         <Route path="/me/bookings" element={<MyBookingsPage />} />
         <Route path="/me/events" element={<EventsPage />} />
+        <Route path="/me/sessions" element={<SessionsPage />} />
         <Route path="/panel/profile" element={<ProfileEditorPage />} />
         <Route path="/panel/availability" element={<AvailabilityPage />} />
         <Route path="/panel/bookings" element={<BookingsPage />} />

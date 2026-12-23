@@ -4,18 +4,20 @@ import { useI18n } from "../i18n/I18nProvider";
 
 export interface EscrowProofProps {
   contractId?: string;
-  released?: boolean;
-  releaseTxHash?: string | null;
   txHash?: string;
   serviceName?: string;
   slotStartsAt?: number;
+  /** Once released, the release transaction is linked -- or stated as not
+   * recorded yet when its hash is missing. */
+  released?: boolean;
+  releaseTxHash?: string | null;
 }
 
 /** DESIGN.md's `Escrow proof`: a secondary mono label under the funded
  * state, plus plain-language links to the escrow record, the payment record
  * and Trustless Work's Escrow Viewer. Always secondary evidence, never a
  * competing CTA. */
-export function EscrowProof({ contractId, released = false, releaseTxHash = null, txHash, serviceName, slotStartsAt }: EscrowProofProps) {
+export function EscrowProof({ contractId, txHash, serviceName, slotStartsAt, released, releaseTxHash }: EscrowProofProps) {
   const { t } = useI18n();
   return (
     <p className="escrow-proof">

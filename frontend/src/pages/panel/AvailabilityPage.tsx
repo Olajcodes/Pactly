@@ -32,6 +32,7 @@ const GRID_STEP_MINUTES = 15;
 interface GridDay {
   dayLabel: string;
   cells: number[];
+  /** The appointment buffer at the end of the day; shown, not selectable. */
   gapCells: number[];
 }
 
@@ -67,10 +68,7 @@ function buildGridDays(now: number, timeZone?: string, bufferMinutes = 0): GridD
       const gapCount = Math.ceil(bufferMinutes / GRID_STEP_MINUTES);
       // Gap cells are the last `gapCount` cells before 20:00.
       const startIndex = Math.max(0, cells.length - gapCount);
-      for (let i = startIndex; i < cells.length; i += 1) {
-        const cell = cells[i];
-        if (cell !== undefined) gapCells.push(cell);
-      }
+      gapCells.push(...cells.slice(startIndex));
     }
     if (cells.length > 0 || gapCells.length > 0) {
       days.push({
@@ -171,7 +169,6 @@ function previewDeposit(priceSmallestUnit: string | undefined, depositRateBps: n
  * context; the grid still respects the 44px touch target floor. */
 export function AvailabilityPage() {
   const [session, setSession] = useState<Session | undefined>(() => getSession());
-  const [signInError, setSignInError] = useState<string | undefined>(undefined);
 
   const profileQuery = useOwnProviderProfile(session);
   const updateRules = useUpdateProviderRules(session);
@@ -201,6 +198,15 @@ export function AvailabilityPage() {
   const [breakWeekday, setBreakWeekday] = useState(1);
   const [breakStart, setBreakStart] = useState("13:00");
   const [breakEnd, setBreakEnd] = useState("14:00");
+  const [editTitle, setEditTitle] = useState("");
+  const [editBio, setEditBio] = useState("");
+  const [editLanguages, setEditLanguages] = useState("");
+  const [editSessionLength, setEditSessionLength] = useState("");
+  const [editLocation, setEditLocation] = useState("");
+  const [exportFrom, setExportFrom] = useState(() => toDateInput(Date.now() - 6 * 24 * 60 * 60 * 1000));
+  const [exportTo, setExportTo] = useState(() => toDateInput(Date.now()));
+  const [exportError, setExportError] = useState<string | undefined>(undefined);
+  const [exporting, setExporting] = useState(false);
   const [editNoticeText, setEditNoticeText] = useState("");
   const [editNoticeEndDate, setEditNoticeEndDate] = useState("");
   const [closeDate, setCloseDate] = useState("");
@@ -209,15 +215,6 @@ export function AvailabilityPage() {
   const [closeResult, setCloseResult] = useState<Awaited<ReturnType<typeof closeProviderDate>> | undefined>();
   const [closeError, setCloseError] = useState<string | undefined>();
   const [editWeekday, setEditWeekday] = useState<number | undefined>(undefined);
-  const [editTitle, setEditTitle] = useState("");
-  const [editBio, setEditBio] = useState("");
-  const [editLanguages, setEditLanguages] = useState("");
-  const [editSessionLength, setEditSessionLength] = useState("");
-  const [editLocation, setEditLocation] = useState("");
-  const [exportFrom, setExportFrom] = useState("");
-  const [exportTo, setExportTo] = useState("");
-  const [exporting, setExporting] = useState(false);
-  const [exportError, setExportError] = useState<string | undefined>(undefined);
 
   // Seeds local form state only the first time a profile loads, or when it
   // switches to a *different* profile (a new sign-in) -- never on every
@@ -254,10 +251,7 @@ export function AvailabilityPage() {
     }
   }, [profileQuery.data]);
 
-  const profile = profileQuery.data;
-  const bufferMinutes = Number(bufferMinutesInput) || 0;
   const now = useMemo(() => Math.floor(Date.now() / 1000), []);
-  const gridDays = useMemo(() => buildGridDays(now, profile?.timezone, bufferMinutes), [now, profile?.timezone, bufferMinutes]);
   const sessionSeconds = (profileQuery.data?.sessionLengthMinutes ?? 30) * 60;
 
   function handleSignOut(): void {
@@ -278,6 +272,9 @@ export function AvailabilityPage() {
   const depositRatePercent = Number(depositRatePercentInput);
   const depositRateBps = Number.isFinite(depositRatePercent) ? Math.round(depositRatePercent * 100) : Number.NaN;
   const cancellationWindowHours = Number(cancellationWindowInput);
+  const bufferMinutes = Number(bufferMinutesInput);
+  const shopTimezone = profileQuery.data?.timezone;
+  const gridDays = useMemo(() => buildGridDays(now, shopTimezone, bufferMinutes), [now, shopTimezone, bufferMinutes]);
   const maxBookingDaysAhead = maxBookingDaysInput.trim() === ""
     ? null
     : Number(maxBookingDaysInput);
@@ -434,7 +431,10 @@ export function AvailabilityPage() {
 
   async function handleSaveAvailability(): Promise<void> {
     try {
-      const saved = await updateAvailability.mutateAsync([...selectedSlots].sort((a, b) => a - b));
+      const saved = await updateAvailability.mutateAsync({
+        slots: [...selectedSlots].sort((a, b) => a - b),
+        weekday: editWeekday,
+      });
       // Only the slot selection -- an unsaved edit in the rules form above
       // must survive this save untouched.
       setSelectedSlots(new Set(saved.slots));
@@ -508,7 +508,7 @@ export function AvailabilityPage() {
           title="Availability & rules"
           lede="Sign in to manage your price, deposit rate, cancellation window and open slots."
         />
-        <SignInPanel onSignedIn={setSession} onRateLimited={(waitMs) => setSignInError(`Too many failed sign-in attempts. Please wait ${Math.ceil(waitMs / 1000)} second${Math.ceil(waitMs / 1000) !== 1 ? "s" : ""} before trying again.`)} />
+        <SignInPanel onSignedIn={setSession} />
       </div>
     );
   }
@@ -540,6 +540,7 @@ export function AvailabilityPage() {
     );
   }
 
+  const profile = profileQuery.data;
   if (!profile) {
     return null;
   }

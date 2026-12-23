@@ -24,7 +24,6 @@ type ClientBookingWithDetails = ClientBookingListItem & {
  * payment, and now also at this read).
  */
 export function MyBookingsPage() {
-  const [signInError, setSignInError] = useState<string | undefined>(undefined);
   const [session, setSession] = useState<Session | undefined>(() => getSession());
 
   const bookingsQuery = useMyBookings(session);
@@ -52,7 +51,7 @@ export function MyBookingsPage() {
           title="My bookings"
           lede="Sign in to see the sessions you've locked a deposit for."
         />
-        <SignInPanel onSignedIn={setSession} onRateLimited={(waitMs) => setSignInError(`Too many failed sign-in attempts. Please wait ${Math.ceil(waitMs / 1000)} second${Math.ceil(waitMs / 1000) !== 1 ? "s" : ""} before trying again.`)} />
+        <SignInPanel onSignedIn={setSession} />
       </div>
     );
   }
@@ -117,7 +116,6 @@ export function MyBookingsPage() {
               subheading={booking.provider.title}
               slotStartsAt={booking.slotStartsAt}
               disputeDeadline={booking.disputeDeadline}
-              serverTime={booking.serverTime}
               deposit={booking.deposit}
               balance={booking.balance}
               escrowState={booking.escrowState}
@@ -125,6 +123,7 @@ export function MyBookingsPage() {
               pendingAction={booking.pendingAction}
               balanceState={booking.balanceState}
               cancelDeadline={booking.cancelDeadline}
+              serverTime={booking.serverTime}
               arrivedAt={booking.arrivedAt}
               holdReleasedReason={booking.holdReleasedReason}
               contractId={booking.contractId}

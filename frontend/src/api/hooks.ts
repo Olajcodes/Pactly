@@ -247,7 +247,10 @@ export function useUpdateProviderBreaks(session: Session | undefined) {
 export function useUpdateProviderAvailability(session: Session | undefined) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (slots: number[]) => apiPut<ProviderProfile>("/me/provider/availability", { slots }, session?.token),
+    // `weekday` limits the save to that one day of the week; without it every
+    // future slot is replaced.
+    mutationFn: (input: { slots: number[]; weekday?: number }) =>
+      apiPut<ProviderProfile>("/me/provider/availability", input, session?.token),
     onSuccess: (profile) => {
       queryClient.setQueryData(OWN_PROVIDER_KEY(session?.walletAddress), profile);
     },
@@ -294,6 +297,7 @@ export function useUpdateProviderProfile(session: Session | undefined) {
     onSuccess: (profile) => {
       queryClient.setQueryData(OWN_PROVIDER_KEY(session?.walletAddress), profile);
       queryClient.invalidateQueries({ queryKey: ["providers"] });
+      void queryClient.invalidateQueries({ queryKey: PROVIDER_INSIGHTS_KEY(session?.walletAddress) });
     },
   });
 }
