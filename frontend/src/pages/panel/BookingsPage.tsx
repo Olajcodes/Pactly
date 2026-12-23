@@ -292,7 +292,6 @@ export function BookingsPage() {
                         arrivedAt={booking.arrivedAt}
                         cancelDeadline={booking.cancelDeadline}
                         serverTime={booking.serverTime}
-                        arrivedAt={booking.arrivedAt}
                         session={session}
                         receivingAddress={booking.receivingAddress}
                         onActionSubmitted={() => bookingsQuery.refetch()}

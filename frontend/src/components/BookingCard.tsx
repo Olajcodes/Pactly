@@ -280,7 +280,6 @@ export function BookingCard({
         arrivedAt={arrivedAt ?? null}
         cancelDeadline={cancelDeadline}
         serverTime={serverTime}
-        arrivedAt={arrivedAt ?? null}
         session={session}
         receivingAddress={receivingAddress}
         onActionSubmitted={onActionSubmitted}
