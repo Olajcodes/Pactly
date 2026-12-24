@@ -95,6 +95,9 @@ export const en = {
   "balance.paidCash": "paid in person",
 
   "card.shopClosedDate": "The shop closed this date. No deposit was taken.",
+  "card.transferFailed": "The bank transfer did not go through. The slot was released.",
+  "card.transferExpired": "The bank transfer expired. The slot was released.",
+  "card.transferRefunded": "The bank transfer was refunded. The slot was released.",
   "card.noFurtherReminder": "No further reminder will be sent.",
   "card.deposit": "Deposit",
   "card.balance": "Balance",
@@ -303,6 +306,9 @@ export const tr: Record<MessageKey, string> = {
   "balance.paidCash": "yüz yüze ödendi",
 
   "card.shopClosedDate": "İşletme bu tarihi kapattı. Depozito alınmadı.",
+  "card.transferFailed": "Banka havalesi gerçekleşmedi. Randevu saati serbest bırakıldı.",
+  "card.transferExpired": "Banka havalesinin süresi doldu. Randevu saati serbest bırakıldı.",
+  "card.transferRefunded": "Banka havalesi iade edildi. Randevu saati serbest bırakıldı.",
   "card.noFurtherReminder": "Başka hatırlatma gönderilmeyecek.",
   "card.deposit": "Depozito",
   "card.balance": "Bakiye",

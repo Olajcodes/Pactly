@@ -196,17 +196,17 @@ export function BookingCard({
       )}
       {holdReleasedReason === "transfer-failed" && (
         <p className="booking-card__notice" role="status">
-          The bank transfer did not go through. The slot was released.
+          {t("card.transferFailed")}
         </p>
       )}
       {holdReleasedReason === "transfer-expired" && (
         <p className="booking-card__notice" role="status">
-          The bank transfer expired. The slot was released.
+          {t("card.transferExpired")}
         </p>
       )}
       {holdReleasedReason === "transfer-refunded" && (
         <p className="booking-card__notice" role="status">
-          The bank transfer was refunded. The slot was released.
+          {t("card.transferRefunded")}
         </p>
       )}
 
