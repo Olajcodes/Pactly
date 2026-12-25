@@ -4,6 +4,7 @@ import { FingerprintSimpleIcon } from "@phosphor-icons/react";
 import { ApiError } from "../api/client";
 import { useAnnouncer } from "./Announcer";
 import { SignInCancelledError, signIn, type Session } from "../wallet";
+import { useSession } from "../session/SessionProvider";
 
 export interface SignInPanelProps {
   onSignedIn: (session: Session) => void;
@@ -33,6 +34,7 @@ export function SignInPanel({
   intro,
   onRateLimited,
 }: SignInPanelProps) {
+  const { signIn } = useSession();
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | undefined>(undefined);
   const { announce } = useAnnouncer();

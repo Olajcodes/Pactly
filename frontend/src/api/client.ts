@@ -121,6 +121,24 @@ function sleep(ms: number, signal?: AbortSignal): Promise<void> {
       reject(abortError());
     }
     signal?.addEventListener("abort", onAbort, { once: true });
+/** Issue #271: the session provider registers one expiry handler. When a
+ * request answers `401 session_expired` (and silent renewal in
+ * `fetchWithRenewal` could not recover it), the handler moves the session
+ * to expired, prompts once for passkey re-confirmation, and the failed
+ * request is retried once with the fresh token. */
+export type SessionExpiryHandler = () => Promise<string | undefined>;
+let sessionExpiryHandler: SessionExpiryHandler | undefined;
+export function registerSessionExpiryHandler(handler: SessionExpiryHandler | undefined): void {
+  sessionExpiryHandler = handler;
+}
+export function isSessionExpiredError(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 401 && error.code === "session_expired";
+}
+
+async function requestOnce<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const response = await fetchWithRenewal(path, {
+    ...init,
+    headers: { "content-type": "application/json", ...(init.headers as Record<string, string> | undefined) },
   });
 }
 
@@ -192,6 +210,33 @@ function stableBody(body: unknown): string {
 async function readEnvelope(response: Response): Promise<ApiErrorEnvelope> {
   const text = await response.text().catch(() => "");
   if (text) {
+  return (await response.json()) as T;
+}
+
+async function request<T>(
+  path: string,
+  makeInit: (token?: string) => RequestInit,
+  token?: string,
+): Promise<T> {
+  try {
+    return await requestOnce<T>(path, makeInit(token));
+  } catch (error) {
+    if (!token || !isSessionExpiredError(error) || !sessionExpiryHandler) throw error;
+    const freshToken = await sessionExpiryHandler();
+    if (!freshToken || freshToken === token) throw error;
+    return requestOnce<T>(path, makeInit(freshToken));
+  }
+}
+
+async function fetchWithRenewal(path: string, init: RequestInit): Promise<Response> {
+  // A plain record, not `Headers`: header names keep the case they were
+  // given in (`Idempotency-Key`), as callers and tests read them.
+  const headers: Record<string, string> = { ...(init.headers as Record<string, string> | undefined) };
+  const authKey = Object.keys(headers).find((name) => name.toLowerCase() === "authorization") ?? "authorization";
+  const original = headers[authKey]?.replace(/^Bearer\s+/i, "");
+  let token = await tokenForRequest(original);
+  const send = async (): Promise<Response> => {
+    if (token) headers[authKey] = `Bearer ${token}`;
     try {
       const parsed = JSON.parse(text) as Partial<ApiErrorEnvelope>;
       if (parsed && typeof parsed.code === "string") {
@@ -256,6 +301,8 @@ const retryKeys = new Map<string, string>();
  * same key: the first attempt may have reached the server. */
 function keepsActionKey(error: unknown): boolean {
   return error instanceof ApiError && (error.failureKind === "unknown-outcome" || error.code === "IDEMPOTENCY_IN_PROGRESS");
+export function apiGet<T>(path: string, token?: string): Promise<T> {
+  return request<T>(path, (t) => ({ headers: authHeaders(t) }), token);
 }
 
 async function executeRequest<T>({ method, path, body, token, options }: ExecuteInput): Promise<T> {
@@ -518,6 +565,32 @@ export function apiPut<T>(
   options: ApiStateChangeOptions = {},
 ): Promise<T> {
   return request<T>("PUT", path, body, token, options);
+  const pending = request<T>(
+    path,
+    (t) => ({
+      method: "POST",
+      headers: { ...authHeaders(t), ...assertionHeaders(options.assertionToken), ...(idempotencyKey ? { "Idempotency-Key": idempotencyKey } : {}) },
+      body: serializedBody,
+    }),
+    token,
+  );
+  if (!action) return pending;
+  const clearKey = () => { if (retryKeys.get(action) === idempotencyKey) retryKeys.delete(action); };
+  return pending.then(
+    (value) => { clearKey(); return value; },
+    (error: unknown) => {
+      if (!(error instanceof ApiError && (error.code === "NETWORK" || error.code === "IDEMPOTENCY_IN_PROGRESS"))) clearKey();
+      throw error;
+    },
+  );
+}
+
+export function apiPut<T>(path: string, body: unknown, token?: string): Promise<T> {
+  return request<T>(path, (t) => ({ method: "PUT", headers: authHeaders(t), body: JSON.stringify(body) }), token);
+}
+
+export function apiDelete<T>(path: string, token?: string): Promise<T> {
+  return request<T>(path, (t) => ({ method: "DELETE", headers: authHeaders(t) }), token);
 }
 
 export function apiDelete<T>(path: string, token?: string, options: ApiStateChangeOptions = {}): Promise<T> {

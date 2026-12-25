@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useSession } from "../../session/SessionProvider";
 import { Link } from "react-router";
 import { ScalesIcon } from "@phosphor-icons/react";
 
@@ -12,6 +13,8 @@ import { formatSlotDay, formatSlotTime } from "../../lib/time";
 import { SignInPanel } from "../../components/SignInPanel";
 import { useAnnouncer } from "../../components/Announcer";
 import { assertMoneyAction, getSession, signOut, signXdr, type Session } from "../../wallet";
+import { runTxPipeline } from "../../lib/txPipeline";
+
 import type { AdminDisputeListItem, DisputeOutcome } from "../../api/types";
 
 const REASON_LABEL: Record<AdminDisputeListItem["reason"], string> = {
@@ -108,15 +111,24 @@ function DisputeRow({
       onResolved();
     } catch (submitError) {
       if (submitError instanceof ApiError && submitError.status === 401) {
+      const result = await runTxPipeline({
+        action: "resolve dispute",
+        assertionScope: () => assertMoneyAction(session),
+        build: async (assertionToken) => {
+          const built = await resolveDispute(dispute.bookingId, outcome, session, assertionToken!);
+          return { unsignedXdr: built.unsignedXdr };
+        },
+        sign: (unsignedXdr, assertionToken) => signXdr(unsignedXdr, session.walletAddress, assertionToken),
+        submit: (signedXdr) => submitSignedTransaction(dispute.bookingId, signedXdr, session),
+      });
+      if (result.status === "done") {
+        onResolved();
+      } else if (result.failure.failureClass === "session-expired") {
         onUnauthorized();
-        return;
-      }
-      if (submitError instanceof ApiError && submitError.code === "NOT_DISPUTE_RESOLVER") {
+      } else if (result.failure.code === "NOT_DISPUTE_RESOLVER") {
         setError("This admin account is not Pactly's own dispute resolver -- only that account may sign a resolution.");
-      } else if (submitError instanceof ApiError) {
-        setError(submitError.message);
       } else {
-        setError("Connection dropped. Nothing changed.");
+        setError(result.failure.message);
       }
     } finally {
       setBusy(undefined);
@@ -219,7 +231,7 @@ function DisputeRow({
  */
 export function ResolutionsPage() {
   const [signInError, setSignInError] = useState<string | undefined>(undefined);
-  const [session, setSession] = useState<Session | undefined>(() => getSession());
+  const { session, setSession, signOut } = useSession();
   const [sessionExpired, setSessionExpired] = useState(false);
 
   const disputesQuery = useAdminDisputes(session);

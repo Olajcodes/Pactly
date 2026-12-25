@@ -16,7 +16,9 @@ import {
 import { isDisputeWindowOpen } from "../lib/serverDispute";
 import { isFreeCancelOpen } from "../lib/serverCancel";
 import { assertMoneyAction, getSession, signXdr, type Session } from "../wallet";
+import { LOCAL_CURRENCY_UNAVAILABLE_NOTE } from "../lib/money";
 import { signingAddressMismatch } from "../lib/walletConfirmation";
+import { runTxPipeline } from "../lib/txPipeline";
 import { WalletAddressConfirm } from "./WalletAddressConfirm";
 import { ReceivingAddress } from "./ReceivingAddress";
 import { useFormatTry } from "./TryAmount";
@@ -263,7 +265,7 @@ export function BookingActions({
 
   function walletAddressIsCurrent(shownAddress: string): boolean {
     return !signingAddressMismatch(shownAddress, session?.walletAddress)
-      && !signingAddressMismatch(shownAddress, getSession()?.walletAddress);
+      && !signingAddressMismatch(shownAddress, session?.walletAddress);
   }
 
   async function confirmWalletAction(): Promise<void> {
@@ -330,10 +332,24 @@ export function BookingActions({
       onActionSubmitted?.();
     } catch (error) {
       if (error instanceof ApiError && error.status === 401) {
+      const result = await runTxPipeline({
+        action: kind,
+        assertionScope: freshPasskey ? () => assertMoneyAction(session) : undefined,
+        build: async (assertionToken) => {
+          const built = await build(assertionToken);
+          return { unsignedXdr: built.unsignedXdr };
+        },
+        sign: (unsignedXdr, assertionToken) => signXdr(unsignedXdr, session.walletAddress, assertionToken),
+        submit: (signedXdr) => submitSignedTransaction(id, signedXdr, session),
+      });
+      if (result.status === "done") {
+        setNotice({ text: successNotice });
+        onActionSubmitted?.();
+      } else if (result.failure.failureClass === "session-expired") {
         onUnauthorized?.();
-        return;
+      } else {
+        setNotice({ text: result.failure.message, alert: true });
       }
-      setNotice({ text: describeFailure(error), alert: true });
     } finally {
       setBusyAction(undefined);
     }
@@ -362,10 +378,24 @@ export function BookingActions({
       onActionSubmitted?.();
     } catch (error) {
       if (error instanceof ApiError && error.status === 401) {
+    setBusyAction("dispute");
+    setNotice(undefined);
+    try {
+      const result = await runTxPipeline({
+        action: "open dispute",
+        build: async () => ({ unsignedXdr: disputeStep.unsignedXdr }),
+        sign: (unsignedXdr) => signXdr(unsignedXdr, session.walletAddress),
+        submit: (signedXdr) => submitSignedTransaction(id, signedXdr, session),
+      });
+      if (result.status === "done") {
+        setDisputeStep({ kind: "idle" });
+        setNotice({ text: 'This needs resolution now. It reads "In resolution" until Pactly resolves it.' });
+        onActionSubmitted?.();
+      } else if (result.failure.failureClass === "session-expired") {
         onUnauthorized?.();
-        return;
+      } else {
+        setNotice({ text: result.failure.message, alert: true });
       }
-      setNotice({ text: describeFailure(error), alert: true });
     } finally {
       setBusyAction(undefined);
     }
@@ -414,8 +444,6 @@ export function BookingActions({
     if (!session || busyAction) return;
     setBusyAction("pay-balance");
     setNotice(undefined);
-
-    let unsignedXdr: string;
     try {
       ({ unsignedXdr } = await buildBalancePayment(id, session));
     } catch (error) {
@@ -446,26 +474,42 @@ export function BookingActions({
       onActionSubmitted?.();
     } catch (error) {
       if (error instanceof ApiError && error.status === 401) {
+      const result = await runTxPipeline({
+        action: "pay balance",
+        build: async () => {
+          const built = await buildBalancePayment(id, session);
+          return { unsignedXdr: built.unsignedXdr };
+        },
+        sign: (unsignedXdr) => signXdr(unsignedXdr, session.walletAddress),
+        submit: (signedXdr) => submitBalancePayment(id, signedXdr, session),
+        // Unknown outcome: check status via the caller's refetch, never
+        // blindly resubmit. Still-unpaid is reported by the refreshed UI.
+        confirm: async () => {
+          setVerifyingBalance(true);
+          try {
+            await onActionSubmitted?.();
+          } finally {
+            setVerifyingBalance(false);
+          }
+          return "unknown" as const;
+        },
+        onStage: (stage) => {
+          if (stage === "submitting") setBusyAction("confirming-balance");
+        },
+      });
+      if (result.status === "done") {
+        setNotice({ text: "Paid through Pactly." });
+        onActionSubmitted?.();
+      } else if (result.failure.failureClass === "session-expired") {
         onUnauthorized?.();
-        return;
-      }
-      if (error instanceof ApiError && error.code === "PAYMENT_UNAVAILABLE") {
-        // Review follow-up (item 8): Pactly itself could not confirm
-        // whether this landed -- never claim it failed (it might still
-        // land) and never silently let the client try again on stale data.
+      } else if (result.failure.failureClass === "connection-lost-unknown-outcome") {
         setNotice({
           text: t("actions.paymentUnknown"),
           alert: true,
         });
-        setVerifyingBalance(true);
-        try {
-          await onActionSubmitted?.();
-        } finally {
-          setVerifyingBalance(false);
-        }
-        return;
+      } else {
+        setNotice({ text: result.failure.message, alert: true });
       }
-      setNotice({ text: describeFailure(error), alert: true });
     } finally {
       setBusyAction(undefined);
     }
